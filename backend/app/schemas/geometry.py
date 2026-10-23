@@ -36,7 +36,7 @@ class DisasterQueryParams(BaseModel):
     directory: str = Field(..., description="프로젝트 디렉토리(upload_id)")
     lng: float = Field(..., ge=-180, le=180, description="X 좌표 (경도)")
     lat: float = Field(..., ge=-90, le=90, description="Y 좌표 (위도)")
-    disaster_type: Literal["chemistry", "storm", "flood", "complex"] = Field(
+    disaster_type: Literal["chemistry", "storm", "flood", "surge", "etc", "complex"] = Field(
         ..., description="재난 종류 (nuclear 제외)"
     )
     disaster_distance: int = Field(..., ge=0, description="피난 권역 대피 거리")

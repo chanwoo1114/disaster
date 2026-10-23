@@ -2,13 +2,12 @@ import type { GeoJSONSource, Map as MLMap } from 'maplibre-gl';
 import type { Feature, FeatureCollection, Polygon } from 'geojson';
 
 /**
- * 원자력 대피 권역 표출
- * - PAZ 5km: 붉은 반투명 원판 (테두리 없음). 분할선보다 위에 그려 선이 원을 가로지르지 않는다
- * - 10/20/30km: 각각 16방위 쐐기로 분할해 아주 옅은 연파랑 면으로 표출 (img.png 참조).
- *   쐐기를 원판이 아니라 고리(0–10 / 10–20 / 20–30) 로 잘라 겹침을 없애고,
- *   농도는 안쪽일수록 진하게 준다 (10 > 20 > 30).
- * - 45/50km: 채움 없이 검은 점선 원만
- * - 16방위 분할선: 중심 → 30km (참조 SQL의 radial_distance = max(distances))
+ * 원자력 대피 권역 표출. 반경은 대상지에서 입력한 PAZ·UPZ·SEZ·TAZ (기본 5/30/45/50km)
+ * - PAZ: 붉은 반투명 원판 (테두리 없음). 분할선보다 위에 그려 선이 원을 가로지르지 않는다
+ * - UPZ 까지: 10km 간격 고리(마지막은 UPZ)를 16방위 쐐기로 분할해 아주 옅은 연파랑 면으로 표출
+ *   (img.png 참조). 고리로 잘라 겹침을 없애고, 농도는 안쪽일수록 진하게 준다.
+ * - SEZ/TAZ: 채움 없이 검은 점선 원만
+ * - 16방위 분할선: 중심 → UPZ (참조 SQL의 radial_distance = max(distances))
  * - 피해범위: PAZ 원 + 풍향 반대 3섹터(PAZ→풍속거리) 빨간 면
  *   풍향 코드: 1=북, 시계방향 2,3… / 풍속 코드: 1=10km, 2=20km, 3=30km
  */
@@ -28,19 +27,18 @@ export const EVAC_COLORS = {
   ring: '#000000',
 };
 
-const PAZ_KM = 5;
-/** 16방위 쐐기로 분할해 채우는 권역 */
-const WEDGE_KM = [10, 20, 30];
-/** 채움·분할 없이 검은 점선 원만 그리는 바깥 권역 */
-const RING_ONLY_KM = [45, 50];
-/**
- * 16방위 분할선 길이. 참조 코드(get_multiple_circles_split_16_wedges)가
- * radial_distance = max(distances) 로 고정 방사선을 만들어 모든 원을 같은 경계로 자르므로,
- * 분할 대상 권역 중 가장 바깥(30km)까지 그린다.
- */
-const SECTOR_LINE_KM = Math.max(...WEDGE_KM);
-/** 행정동 조회 반경. 실질 분석은 30km까지만 한다 (45/50은 참고용 점선) */
-export const ADM_RADIUS_KM = Math.max(...WEDGE_KM);
+/** 입력 범위가 없을 때(범위 입력 이전 세션) 쓰는 기본 반경 */
+export const DEFAULT_NUCLEAR_ZONES = { paz: 5, upz: 30, sez: 45, taz: 50 };
+/** 쐐기 고리 간격 */
+const WEDGE_STEP_KM = 10;
+
+/** UPZ 까지 10km 간격 고리 경계 (마지막은 UPZ). 예: UPZ 30 → [10,20,30], 25 → [10,20,25] */
+function wedgeBands(upz: number): number[] {
+  const bands: number[] = [];
+  for (let r = WEDGE_STEP_KM; r < upz; r += WEDGE_STEP_KM) bands.push(r);
+  bands.push(upz);
+  return bands;
+}
 /** 쐐기 0번이 정북(0°) 중심 → 경계각은 -11.25° 부터 22.5° 간격 (참조 SQL과 동일) */
 const SECTOR_DEG = 22.5;
 const WIND_SPEED_KM: Record<number, number> = { 1: 10, 2: 20, 3: 30 };
@@ -99,9 +97,10 @@ export function damagePolygon(
   lat: number,
   windDirection: number | null,
   windKm: number,
+  pazKm: number = DEFAULT_NUCLEAR_ZONES.paz,
 ): Polygon {
-  if (windDirection == null || windDirection < 1 || windDirection > 16 || windKm <= PAZ_KM) {
-    return circlePolygon(lng, lat, PAZ_KM);
+  if (windDirection == null || windDirection < 1 || windDirection > 16 || windKm <= pazKm) {
+    return circlePolygon(lng, lat, pazKm);
   }
 
   // 반대 섹터 중심각: 섹터 1(북)이 0° 중심, 시계방향. 반대 = +8섹터
@@ -113,7 +112,7 @@ export function damagePolygon(
     // 바깥(풍속거리) 호: a0 → a1
     ...arcPoints(lng, lat, windKm, a0, a1, 48),
     // 안쪽(PAZ) 호: a1 → a0+360 (섹터 밖 구간을 크게 돌아 PAZ 원 전체 포함)
-    ...arcPoints(lng, lat, PAZ_KM, a1, a0 + 360, 128),
+    ...arcPoints(lng, lat, pazKm, a1, a0 + 360, 128),
   ];
   ring.push(ring[0]);
   return { type: 'Polygon', coordinates: [ring] };
@@ -126,21 +125,38 @@ export interface EvacZoneOptions {
   windDirection: number | null;
   /** 1=10km, 2=20km, 3=30km */
   windSpeedCode: number | null;
+  /** 권역 반경 (km). 빠진 값은 DEFAULT_NUCLEAR_ZONES */
+  paz?: number;
+  upz?: number;
+  sez?: number;
+  taz?: number;
+}
+
+function radii(opts: EvacZoneOptions) {
+  const d = DEFAULT_NUCLEAR_ZONES;
+  return { paz: opts.paz ?? d.paz, upz: opts.upz ?? d.upz, sez: opts.sez ?? d.sez, taz: opts.taz ?? d.taz };
+}
+
+/** 행정동 조회 반경 — 실질 분석은 UPZ 까지 (SEZ/TAZ 는 참고용 점선) */
+export function admRadiusOf(opts: Pick<EvacZoneOptions, 'upz'>): number {
+  return opts.upz ?? DEFAULT_NUCLEAR_ZONES.upz;
 }
 
 /** EvacZoneOptions → 지도에 그려지는 것과 동일한 피해범위 폴리곤 (행정동 hit 판정에 재사용) */
 export function damagePolygonOf(opts: EvacZoneOptions): Polygon {
   const windKm = WIND_SPEED_KM[opts.windSpeedCode ?? 0] ?? 0;
-  return damagePolygon(opts.lng, opts.lat, opts.windDirection, windKm);
+  return damagePolygon(opts.lng, opts.lat, opts.windDirection, windKm, radii(opts).paz);
 }
 
 function buildData(opts: EvacZoneOptions): FeatureCollection {
   const { lng, lat } = opts;
+  const { paz, upz, sez, taz } = radii(opts);
+  const bands = wedgeBands(upz);
   const features: Feature[] = [];
 
-  // 10/20/30km × 16방위 = 48개 쐐기. 고리로 잘라 겹치지 않게 한다
-  WEDGE_KM.forEach((rOuter, band) => {
-    const rInner = band === 0 ? 0 : WEDGE_KM[band - 1];
+  // UPZ 까지 고리 × 16방위 쐐기. 고리로 잘라 겹치지 않게 한다
+  bands.forEach((rOuter, band) => {
+    const rInner = band === 0 ? 0 : bands[band - 1];
     for (let i = 0; i < 16; i++) {
       const a0 = i * SECTOR_DEG - SECTOR_DEG / 2;
       const a1 = a0 + SECTOR_DEG;
@@ -152,7 +168,7 @@ function buildData(opts: EvacZoneOptions): FeatureCollection {
       ring.push(ring[0]);
       features.push({
         type: 'Feature',
-        properties: { kind: 'wedge', radius: rOuter, innerRadius: rInner, sector: i },
+        properties: { kind: 'wedge', band, radius: rOuter, innerRadius: rInner, sector: i },
         geometry: { type: 'Polygon', coordinates: [ring] },
       });
     }
@@ -161,7 +177,7 @@ function buildData(opts: EvacZoneOptions): FeatureCollection {
   features.push({
     type: 'Feature',
     properties: { kind: 'paz' },
-    geometry: circlePolygon(lng, lat, PAZ_KM),
+    geometry: circlePolygon(lng, lat, paz),
   });
   features.push({
     type: 'Feature',
@@ -169,8 +185,8 @@ function buildData(opts: EvacZoneOptions): FeatureCollection {
     geometry: damagePolygonOf(opts),
   });
 
-  // 검은 점선 원: 분할 권역 경계 + 바깥 권역
-  for (const r of [...WEDGE_KM, ...RING_ONLY_KM]) {
+  // 검은 점선 원: 분할 권역 경계 + SEZ/TAZ
+  for (const r of [...new Set([...bands, sez, taz])]) {
     features.push({
       type: 'Feature',
       properties: { kind: 'ring', radius: r },
@@ -178,7 +194,7 @@ function buildData(opts: EvacZoneOptions): FeatureCollection {
     });
   }
 
-  // 16방위 분할선: 중심 → 30km 가는 점선 (PAZ 원판이 위에 얹혀 안쪽은 가려진다)
+  // 16방위 분할선: 중심 → UPZ 가는 점선 (PAZ 원판이 위에 얹혀 안쪽은 가려진다)
   for (let i = 0; i < 16; i++) {
     const bearing = i * SECTOR_DEG - SECTOR_DEG / 2;
     features.push({
@@ -186,7 +202,7 @@ function buildData(opts: EvacZoneOptions): FeatureCollection {
       properties: { kind: 'sector' },
       geometry: {
         type: 'LineString',
-        coordinates: [[lng, lat], destination(lng, lat, SECTOR_LINE_KM, bearing)],
+        coordinates: [[lng, lat], destination(lng, lat, upz, bearing)],
       },
     });
   }
@@ -209,7 +225,7 @@ export function updateEvacZones(map: MLMap, opts: EvacZoneOptions): void {
 
   const add = (layer: Parameters<MLMap['addLayer']>[0]) => map.addLayer(layer, before);
 
-  // ① 아주 옅은 쐐기 (안쪽일수록 진하게: 10km 0.22 > 20km 0.13 > 30km 0.07)
+  // ① 아주 옅은 쐐기 (안쪽 고리일수록 진하게: 0.22 > 0.13 > 0.07 > 0.05)
   add({
     id: WEDGE_FILL,
     type: 'fill',
@@ -217,7 +233,7 @@ export function updateEvacZones(map: MLMap, opts: EvacZoneOptions): void {
     filter: ['==', ['get', 'kind'], 'wedge'],
     paint: {
       'fill-color': EVAC_COLORS.wedge,
-      'fill-opacity': ['match', ['get', 'radius'], 10, 0.22, 20, 0.13, 30, 0.07, 0.1],
+      'fill-opacity': ['match', ['get', 'band'], 0, 0.22, 1, 0.13, 2, 0.07, 0.05],
     },
   });
   // ② 16방위 분할선: 가는 점선 (img.png 스타일)
@@ -245,7 +261,7 @@ export function updateEvacZones(map: MLMap, opts: EvacZoneOptions): void {
       'line-dasharray': [2, 2],
     },
   });
-  // ③ PAZ 5km: 붉은 원판을 분할선 위에 얹는다 — 검은 선 없이 전부 빨간색
+  // ③ PAZ: 붉은 원판을 분할선 위에 얹는다 — 검은 선 없이 전부 빨간색
   add({
     id: PAZ_FILL,
     type: 'fill',

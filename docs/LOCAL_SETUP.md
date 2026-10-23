@@ -9,14 +9,14 @@ LFS 실물을 받고, 그 중 `data.zip`을 백엔드 경로에 풀어야 합니
 
 ```bash
 git lfs install        # 계정당 1회
-git lfs pull           # file/ 의 ZIP 4개 내려받기 (859MB)
+git lfs pull           # file/ 의 ZIP 6개 내려받기 (942MB)
 
 # data.zip 을 백엔드가 읽는 경로에 푼다
 mkdir -p backend/app/data
 unzip -o file/data.zip -d backend/app/data/
 ```
 
-### `file/` 의 ZIP 4개 (Git LFS)
+### `file/` 의 ZIP 6개 (Git LFS)
 
 | 파일 | 크기 | 내용 | 없으면 |
 |------|------|------|--------|
@@ -24,6 +24,16 @@ unzip -o file/data.zip -d backend/app/data/
 | `tt.zip` | 226MB | 업로드 테스트용 결과 | 3단계 업로드를 시험할 수 없음 |
 | `micro.zip` | 98MB | 마이크로 시뮬레이션 결과 | 〃 |
 | `macro.zip` | 94MB | 매크로 시뮬레이션 결과 | 〃 |
+| `풍수해.zip` | 83MB | 풍수해 보행자 결과 (`Person_Position_*`, 시나리오 S_7) | 풍수해 업로드를 시험할 수 없음 |
+| `chem.zip` | 0.3MB | `화학.csv` — 화학 사업장 피해범위(area/fire/tox/buf) 원본 | `chemZones.json` 재생성 불가 (앱 실행에는 불필요) |
+
+`chem.zip`은 앱이 직접 읽지 않습니다. 화면에 쓰는 `front/src/data/chemZones.json`은
+이미 저장소에 있고, 원본을 바꿨을 때만 아래처럼 다시 만듭니다.
+
+```bash
+unzip -o file/chem.zip -d file/
+cd backend && python scripts/build_chem_zones.py "../file/화학.csv"
+```
 
 `data.zip`의 4개는 **압축을 푼 상태로 `backend/app/data/`에 있어야** 합니다.
 이 경로는 `backend/app/config.py`의 `DATA_DIR`에 하드코딩돼 있어서
@@ -33,8 +43,12 @@ unzip -o file/data.zip -d backend/app/data/
 > **왜 ZIP으로 묶어 두나** — 원본 4개는 합계 941MB인데 압축하면 441MB로
 > 절반 이하가 됩니다(`links.parquet`은 이미 압축 포맷이라 거의 안 줄어듦).
 > GitHub 무료 LFS 한도가 저장소 1GB·대역폭 1GB/월이라, 풀어서 올리면
-> 한도를 넘겨 팀원 전체의 `git lfs pull`이 막힙니다. ZIP 4개 합계
-> 859MB로 한도 안에 들어갑니다.
+> 한도를 넘겨 팀원 전체의 `git lfs pull`이 막힙니다. ZIP 6개 합계
+> 942MB로 한도 안에 들어갑니다.
+>
+> **기존 ZIP을 고쳐 다시 올리면 새 객체로 통째로 쌓입니다.** 예컨대 `data.zip`에
+> 파일 하나를 더 넣으면 441MB가 추가돼 한도를 넘깁니다. 작은 데이터는 별도 ZIP으로
+> 두세요(`chem.zip`이 그 예).
 
 ### 포인터인지 실물인지 판별
 

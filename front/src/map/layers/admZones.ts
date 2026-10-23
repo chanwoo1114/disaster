@@ -46,7 +46,7 @@ export function updateAdmZones(map: MLMap, data: FeatureCollection): void {
   map.addSource(SOURCE, { type: 'geojson', data, promoteId: 'code' });
 
   // 가장 아래에 깐다. 피해범위(빨간 면)·링크보다 밑이어야 위 레이어가 묻히지 않는다
-  const before = ['evac-damage-fill', 'links-casing'].find((id) => map.getLayer(id));
+  const before = ['evac-damage-fill', 'chem-buf-fill', 'links-casing'].find((id) => map.getLayer(id));
 
   map.addLayer(
     {
@@ -70,14 +70,7 @@ export function updateAdmZones(map: MLMap, data: FeatureCollection): void {
           ADM_COLORS.hit,
           ADM_COLORS.base,
         ],
-        'fill-opacity': [
-          'case',
-          ['>=', ['coalesce', ['feature-state', 'evacPct'], -1], 0],
-          0.55,
-          ['get', 'hit'],
-          0.45,
-          0.3,
-        ],
+        'fill-opacity': currentFillOpacity() as never,
       },
     },
     before,
@@ -135,12 +128,40 @@ export function setSelectedAdm(map: MLMap, code: string | null): void {
 
 /** 경로 분석 중, 배경 채움을 비울 행정동 코드 (도착지 후보) */
 let _maskCodes: string[] = [];
+let _neutral = false;
+/** 차량 이동 표출 중: 채움을 전부 비우고 경계선만 남긴다 */
+let _noFill = false;
+
+/** 기본(hit/대피율) 채움 불투명도 */
+const DEFAULT_FILL_OPACITY = [
+  'case',
+  ['>=', ['coalesce', ['feature-state', 'evacPct'], -1], 0],
+  0.55,
+  ['get', 'hit'],
+  0.45,
+  0.3,
+];
 
 /** 중립 모드 채움 불투명도 — 마스크 대상만 0 */
 function neutralFillOpacity(): unknown {
   return _maskCodes.length
     ? ['case', ['in', ['get', 'code'], ['literal', _maskCodes]], 0, 0.45]
     : 0.45;
+}
+
+/** 지금 상태(채움 없음 > 중립 > 기본)에 맞는 채움 불투명도 */
+function currentFillOpacity(): unknown {
+  if (_noFill) return 0;
+  return _neutral ? neutralFillOpacity() : DEFAULT_FILL_OPACITY;
+}
+
+/**
+ * 차량 이동 표출 중엔 행정동 채움을 비운다 (경계선·클릭은 그대로).
+ * 레이어를 숨기면 queryRenderedFeatures 에 안 잡히므로 불투명도만 0 으로 둔다.
+ */
+export function setAdmFillHidden(map: MLMap, hidden: boolean): void {
+  _noFill = hidden;
+  if (map.getLayer(FILL)) map.setPaintProperty(FILL, 'fill-opacity', currentFillOpacity() as never);
 }
 
 /**
@@ -154,10 +175,8 @@ function neutralFillOpacity(): unknown {
 export function setAdmMask(map: MLMap, codes: string[]): void {
   _maskCodes = codes;
   if (!_neutral || !map.getLayer(FILL)) return;
-  map.setPaintProperty(FILL, 'fill-opacity', neutralFillOpacity() as never);
+  map.setPaintProperty(FILL, 'fill-opacity', currentFillOpacity() as never);
 }
-
-let _neutral = false;
 
 /**
  * 경로 분석 모드: 선택 불가능한 행정동을 파랑으로, 경계는 흰색으로.
@@ -169,7 +188,7 @@ export function setAdmNeutral(map: MLMap, neutral: boolean): void {
   if (!map.getLayer(FILL)) return;
   if (neutral) {
     map.setPaintProperty(FILL, 'fill-color', '#2563eb'); // 선택 불가 = 파랑 (주황의 보색)
-    map.setPaintProperty(FILL, 'fill-opacity', neutralFillOpacity() as never);
+    map.setPaintProperty(FILL, 'fill-opacity', currentFillOpacity() as never);
     map.setPaintProperty(LINE, 'line-color', '#ffffff');
     if (map.getLayer(SELECTED)) map.setLayoutProperty(SELECTED, 'visibility', 'none');
   } else {
@@ -189,14 +208,7 @@ export function setAdmNeutral(map: MLMap, neutral: boolean): void {
       ADM_COLORS.hit,
       ADM_COLORS.base,
     ] as never);
-    map.setPaintProperty(FILL, 'fill-opacity', [
-      'case',
-      ['>=', ['coalesce', ['feature-state', 'evacPct'], -1], 0],
-      0.55,
-      ['get', 'hit'],
-      0.45,
-      0.3,
-    ] as never);
+    map.setPaintProperty(FILL, 'fill-opacity', currentFillOpacity() as never);
     map.setPaintProperty(LINE, 'line-color', ADM_COLORS.line);
     if (map.getLayer(SELECTED)) map.setLayoutProperty(SELECTED, 'visibility', 'visible');
   }

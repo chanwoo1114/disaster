@@ -1,4 +1,4 @@
-import type { Polygon } from 'geojson';
+import type { MultiPolygon, Polygon } from 'geojson';
 
 import { BACKEND_URL } from '../config';
 import type {
@@ -19,6 +19,7 @@ import type {
   ZonePopulation,
   ZonePaths,
   PathDest,
+  ZoneRanges,
 } from '../types';
 
 interface ApiEnvelope<T> {
@@ -141,6 +142,7 @@ interface SessionRes {
   disaster_type: DisasterType;
   lng: number;
   lat: number;
+  zones?: ZoneRanges | null;
   file_count: number;
   scenarios: ScenarioRefRes[];
   created_at: string;
@@ -197,6 +199,7 @@ function toSession(r: SessionRes): SessionInfo {
     disasterType: r.disaster_type,
     lng: r.lng,
     lat: r.lat,
+    zones: r.zones ?? null,
     fileCount: r.file_count,
     scenarios: r.scenarios.map(toScenario),
     createdAt: r.created_at,
@@ -272,6 +275,7 @@ export async function createSession(params: {
   disasterType: DisasterType;
   lng: number;
   lat: number;
+  zones: ZoneRanges | null;
 }): Promise<SessionInfo> {
   const r = await request<SessionRes>(
     '/session',
@@ -280,6 +284,7 @@ export async function createSession(params: {
       disaster_type: params.disasterType,
       lng: params.lng,
       lat: params.lat,
+      zones: params.zones,
     }),
   );
   return toSession(r);
@@ -366,7 +371,7 @@ export async function fetchVehicleFrames(
   ]);
 
   const N = meta.total;
-  // v2 레이아웃: pos f32×2N + dir f32×N + veh_id u32×N + occ u16×N
+  // v2 레이아웃: pos f32×2N + dir f32×N + veh_id u32×N + occ u16×N (+ v7: vtype u8×N)
   const expected = N * 8 + N * 4 + N * 4 + N * 2;
   if ((meta.version ?? 1) < 2 || buf.byteLength < expected) {
     throw new ApiError(500, '차량 데이터 형식이 예전 버전입니다. 새로 시작 후 다시 업로드해 주세요');
@@ -376,6 +381,7 @@ export async function fetchVehicleFrames(
   const directions = new Float32Array(buf, N * 8, N);
   const ids = new Uint32Array(buf, N * 12, N);
   const occupancy = new Uint16Array(buf, N * 16, N);
+  const vtypes = buf.byteLength >= expected + N ? new Uint8Array(buf, expected, N) : new Uint8Array(N);
   const angles = new Float32Array(N);
   for (let i = 0; i < N; i++) angles[i] = -directions[i]; // 방위각(CW) → deck.gl 회전각(CCW)
 
@@ -388,6 +394,7 @@ export async function fetchVehicleFrames(
     directions,
     ids,
     occupancy,
+    vtypes,
   };
 }
 
@@ -419,7 +426,7 @@ export async function fetchAdmZones(
   lng: number,
   lat: number,
   analysisDistance: number,
-  damageGeometry: Polygon | null,
+  damageGeometry: Polygon | MultiPolygon | null,
   signal?: AbortSignal,
 ): Promise<AdmZones> {
   const data = await request<{ features: AdmZones['features'] }>('/geometry/adm-zones', {

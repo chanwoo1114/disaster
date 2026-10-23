@@ -26,4 +26,6 @@ NETWORK_RADIUS_KM = {
     "chemistry": 15,
     "storm": 3,
     "flood": 3,
+    "surge": 3,
+    "etc": 15,
 }

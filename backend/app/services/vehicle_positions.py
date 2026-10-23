@@ -2,8 +2,12 @@
 
 세션 폴더에 다음 2개를 만든다.
   vehicle_positions.json  메타: times(초, 5분 그리드), offsets(프레임별 시작 행), total, version
-  vehicle_positions.bin   [pos f32 ×2N][dir f32 ×N][veh_id u32 ×N][occ u16 ×N]  (N = 전체 행 수)
-                          (veh_id 를 occ 앞에 두어 u32 정렬(12N)이 항상 4의 배수가 되게 한다)
+  vehicle_positions.bin   [pos f32 ×2N][dir f32 ×N][veh_id u32 ×N][occ u16 ×N][vtype u8 ×N]
+                          (N = 전체 행 수. veh_id 를 occ 앞에 두어 u32 정렬(12N)이 항상 4의 배수가 되게 한다)
+
+vtype(차종): 0=미상 1=승용 2=버스 3=소형화물 4=중형화물 5=대형화물 (Mode_*.arg 의 통행수단 순서) 6=보행자
+  마이크로  행별 Mode. 같은 VehID 가 시간대별로 다른 차종에 재사용되므로 차량이 아니라 행 단위로 붙인다
+  매크로    위치 파일에 차종이 없어 VehicleTravelInfomation 의 첫 통행 차종(1/2)을 차량 단위로 붙인다
 
 pos 는 (lng, lat) interleave 라 프레임 구간을 subarray 로 잘라 deck.gl 바이너리
 attribute 에 바로 꽂을 수 있다.
@@ -35,6 +39,19 @@ _MICRO_FILE_RE = re.compile(r"^Vehicle_Position_(\d+)\.txt$", re.IGNORECASE)
 _MICRO_COLS = ["time", "veh_id", "direction", "lng", "lat", "speed", "mode", "occupancy"]
 _MICRO_STEP = 10  # 초
 
+# 마이크로 Mode → vtype. 1·2 는 대피 차량(승용·버스), 7~11 은 배경 차량
+# (outputBackgroundVehicleOD 의 Auto/Bus/STruck/MTruck/LTruck 순서)
+_MICRO_MODE_VTYPE = {1: 1, 2: 2, 7: 1, 8: 2, 9: 3, 10: 4, 11: 5}
+
+# 보행자 Person_Position_{HHMM}.txt: Time PersonID Direction X Y Speed (마이크로와 같은 1초 간격)
+_PERSON_FILE_RE = re.compile(r"^Person_Position_(\d+)\.txt$", re.IGNORECASE)
+_PERSON_COLS = ["time", "person_id", "direction", "lng", "lat", "speed"]
+PERSON_MODE = -1  # 차량 Mode 와 겹치지 않는 내부 값 → vtype 6
+PERSON_VTYPE = 6
+PERSON_ID_OFFSET = 100_000_000
+# VehicleTravelInfomation 차종 → vtype
+_TRAVEL_VTYPE = {1: 1, 2: 2}
+
 META_FILE = "vehicle_positions.json"
 BIN_FILE = "vehicle_positions.bin"
 INFO_FILE = "vehicle_info.json"
@@ -44,7 +61,9 @@ INFO_FILE = "vehicle_info.json"
 # 4: adm.csv 도입 전 캐시는 출발지·도착지가 "행정동 37020360" 으로 굳어 있다
 # 5: 특수시설 도착지에 facilityType(학교/병원/요양원) 추가
 # 6: 마이크로(Vehicle_Position_*.txt) 지원
-VERSION = 6
+# 7: bin 끝에 차종(vtype u8) 추가
+# 8: 보행자(Person_Position_*.txt)를 vtype 6 으로 함께 싣는다
+VERSION = 8
 
 _AUX_HOUSE = "PermanentHouseAuto.txt"  # VehicleID HouseID StartTime Occupancy
 _AUX_PERSON = "PermanentPersonAuto.txt"  # VehicleID PersonID StartTime Occupancy
@@ -111,15 +130,34 @@ def _read_micro(path: Path) -> Optional[pd.DataFrame]:
         return None
     df = df[(df["lng"] != 0) & (df["lat"] != 0)]  # 미배치 차량이 (0, 0)으로 찍혀 나온다
     df["time"] = df["time"] // _MICRO_STEP * _MICRO_STEP
-    return df.drop_duplicates(["time", "veh_id"], keep="last")[_COLS]
+    return df.drop_duplicates(["time", "veh_id"], keep="last")[_COLS + ["mode"]]
+
+
+def _read_person(path: Path) -> Optional[pd.DataFrame]:
+    """Person_Position_{HHMM}.txt → 차량과 같은 컬럼. 보행자는 mode=PERSON_MODE 로 표시하고
+    veh_id 가 차량과 겹치지 않게 PERSON_ID_OFFSET 을 더한다."""
+    df = _read_file(path, _PERSON_COLS)
+    if df is None:
+        return None
+    df = df[(df["lng"] != 0) & (df["lat"] != 0)]
+    df["time"] = df["time"] // _MICRO_STEP * _MICRO_STEP
+    df = df.drop_duplicates(["time", "person_id"], keep="last")
+    df["veh_id"] = df["person_id"] + PERSON_ID_OFFSET
+    df["occupancy"] = 1
+    df["mode"] = PERSON_MODE
+    return df[_COLS + ["mode"]]
 
 
 def _load_frames(session_dir: Path) -> list:
+    persons = [
+        df for df in (_read_person(p) for p in _find_files(session_dir, _PERSON_FILE_RE).values())
+        if df is not None
+    ]
     files = _find_files(session_dir, _FILE_RE)
     if files:
-        return [df for df in (_read_file(p) for p in files.values()) if df is not None]
+        return [df for df in (_read_file(p) for p in files.values()) if df is not None] + persons
     files = _find_files(session_dir, _MICRO_FILE_RE)
-    return [df for df in (_read_micro(p) for p in files.values()) if df is not None]
+    return [df for df in (_read_micro(p) for p in files.values()) if df is not None] + persons
 
 
 def _read_aux(path: Path, ncols: int) -> Optional[pd.DataFrame]:
@@ -133,7 +171,7 @@ def _read_aux(path: Path, ncols: int) -> Optional[pd.DataFrame]:
 
 
 def _read_travel(session_dir: Path) -> Optional[pd.DataFrame]:
-    """VehicleTravelInfomation_{hour}.txt → [veh, oz, dz, dep, arr, occ]
+    """VehicleTravelInfomation_{hour}.txt → [veh, oz, dz, dep, arr, vtype, occ]
 
     헤더는 12개지만 HouseID 가 비어 12열/11열이 섞여 들어온다(실측 92,188행 중 480행).
     이름을 12개 고정으로 주면 11열 행은 뒤에 NaN 이 붙으면서 oz/dz 자리에 도착죤·
@@ -153,13 +191,13 @@ def _read_travel(session_dir: Path) -> Optional[pd.DataFrame]:
         if raw.empty:
             continue
         short = raw[11].isna()
-        # (veh, oz, dz, dep, arr, occ) 가 놓인 열 번호 — HouseID 유무로 한 칸 밀린다
-        for mask, cols in ((~short, (0, 3, 4, 5, 6, 9)), (short, (0, 2, 3, 4, 5, 8))):
+        # (veh, oz, dz, dep, arr, 차종, occ) 가 놓인 열 번호 — HouseID 유무로 한 칸 밀린다
+        for mask, cols in ((~short, (0, 3, 4, 5, 6, 8, 9)), (short, (0, 2, 3, 4, 5, 7, 8))):
             part = raw[mask]
             if part.empty:
                 continue
             sub = part[list(cols)]
-            sub.columns = ["veh", "oz", "dz", "dep", "arr", "occ"]
+            sub.columns = ["veh", "oz", "dz", "dep", "arr", "vtype", "occ"]
             frames.append(sub)
 
     if not frames:
@@ -340,6 +378,23 @@ def _build_info(session_dir: Path, veh_ids: set, session_root: Optional[Path] = 
     logger.info("차량 연계 정보: %d대", len(info))
 
 
+def _vehicle_types(session_dir: Path, df: pd.DataFrame) -> np.ndarray:
+    """행별 vtype (u8). 알 수 없으면 0
+
+    mode 가 있는 행(마이크로 차량·보행자)은 mode 로, 없는 행(매크로 차량)은 통행 기록 차종으로 정한다.
+    """
+    mode = df["mode"] if "mode" in df.columns else pd.Series(np.nan, index=df.index)
+    vt = mode.map({**_MICRO_MODE_VTYPE, PERSON_MODE: PERSON_VTYPE})
+    no_mode = mode.isna()
+    if no_mode.any():
+        travel = _read_travel(session_dir)
+        if travel is not None:
+            first = travel.sort_values("dep", kind="stable").drop_duplicates("veh", keep="first")
+            by_veh = first.set_index("veh")["vtype"].map(_TRAVEL_VTYPE)
+            vt[no_mode] = df.loc[no_mode, "veh_id"].map(by_veh)
+    return vt.fillna(0).to_numpy(dtype=np.uint8)
+
+
 def build(session_dir: Path, session_root: Optional[Path] = None) -> Optional[dict]:
     """산출물 생성. VehicleLocation 파일이 없으면 None.
 
@@ -364,12 +419,14 @@ def build(session_dir: Path, session_root: Optional[Path] = None) -> Optional[di
     dirs = df["direction"].to_numpy(dtype=np.float32)
     ids = np.clip(df["veh_id"].to_numpy(), 0, 2**32 - 1).astype(np.uint32)
     occ = np.clip(df["occupancy"].to_numpy(), 0, 65535).astype(np.uint16)
+    vtype = _vehicle_types(session_dir, df)
 
     with open(session_dir / BIN_FILE, "wb") as f:
         f.write(pos.tobytes())
         f.write(dirs.tobytes())
         f.write(ids.tobytes())
         f.write(occ.tobytes())
+        f.write(vtype.tobytes())
 
     meta = {
         "version": VERSION,

@@ -28,7 +28,7 @@ class PositionQueryParams:
         disaster_type: str = Path(
             ...,
             description="재난 종류",
-            examples=["nuclear", "chemistry", "storm", "flood"],
+            examples=["nuclear", "chemistry", "storm", "flood", "surge", "etc"],
         ),
         directory: str = Query(..., description="경로"),
         time: int = Query(..., description="시간"),

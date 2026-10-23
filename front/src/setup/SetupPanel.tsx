@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, Crosshair, History, Loader2, RotateCcw, Trash2 } from 'lucide-react';
 import { DISASTER_LABEL, DISASTER_TYPES } from '../data/disasters';
 import { LOCATIONS } from '../data/locations';
+import { ZONE_FIELDS, zoneError } from '../data/zones';
 import UploadZone from '../upload/UploadZone';
 import { windDirectionLabel } from '../data/wind';
 import type {
@@ -13,6 +14,7 @@ import type {
   ScenarioSummary,
   SessionInfo,
   Target,
+  ZoneRanges,
 } from '../types';
 
 /** 시나리오 버튼 부제: "발생 13시 · 풍향 동 · 풍속 1" */
@@ -36,6 +38,9 @@ interface Props {
   pickMode: boolean;
   onTogglePick: () => void;
   onManualCoord: (p: LngLat) => void;
+  /** 대상지 범위 (km) */
+  zones: ZoneRanges;
+  onZones: (z: ZoneRanges) => void;
   file: File | null;
   onFile: (f: File | null) => void;
   phase: Phase;
@@ -134,6 +139,53 @@ function StepLabel({ n, children, done }: { n: number; children: string; done: b
   );
 }
 
+/** 범위(km) 입력 한 칸. 비우면 undefined */
+function ZoneInput({
+  label,
+  desc,
+  value,
+  onChange,
+  disabled,
+}: {
+  label: string;
+  desc: string;
+  value: number | undefined;
+  onChange: (v: number | undefined) => void;
+  disabled: boolean;
+}) {
+  const [text, setText] = useState(value == null ? '' : String(value));
+  useEffect(() => {
+    setText((prev) => (parseFloat(prev) === value ? prev : value == null ? '' : String(value)));
+  }, [value]);
+
+  return (
+    <label className="block" title={desc}>
+      <span className="mb-0.5 block text-[11px] font-medium text-gray-500">
+        {label} <span className="font-normal text-gray-400">{desc}</span>
+      </span>
+      <span className="relative block">
+        <input
+          type="number"
+          min="0"
+          step="0.5"
+          value={text}
+          disabled={disabled}
+          onChange={(e) => {
+            setText(e.target.value);
+            const n = parseFloat(e.target.value);
+            onChange(Number.isNaN(n) ? undefined : n);
+          }}
+          placeholder="—"
+          className="w-full rounded-md border border-gray-300 py-1.5 pl-2 pr-8 font-mono text-xs text-gray-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-200 disabled:bg-gray-50"
+        />
+        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-gray-400">
+          km
+        </span>
+      </span>
+    </label>
+  );
+}
+
 function CoordInput({
   label,
   value,
@@ -178,6 +230,8 @@ export default function SetupPanel({
   pickMode,
   onTogglePick,
   onManualCoord,
+  zones,
+  onZones,
   file,
   onFile,
   phase,
@@ -212,12 +266,14 @@ export default function SetupPanel({
 }: Props) {
   const busy = phase === 'uploading' || phase === 'processing';
   const locations = disasterType ? LOCATIONS[disasterType] : [];
-  const canStart = !!disasterType && !!target && !!file && phase === 'setup';
+  const zoneFields = disasterType ? ZONE_FIELDS[disasterType] : [];
+  const zoneMsg = disasterType ? zoneError(disasterType, zones) : null;
+  const canStart = !!disasterType && !!target && !zoneMsg && !!file && phase === 'setup';
 
   const selectValue = !target ? '' : target.source === 'list' && target.name ? target.name : '__custom__';
 
   return (
-    <aside className="absolute left-4 top-4 flex max-h-[calc(100%-2rem)] w-[360px] flex-col overflow-hidden rounded-xl border border-gray-200 bg-white/95 shadow-xl backdrop-blur">
+    <aside className="absolute left-4 top-4 z-10 flex max-h-[calc(100%-2rem)] w-[360px] flex-col overflow-hidden rounded-xl border border-gray-200 bg-white/95 shadow-xl backdrop-blur">
       <header className="border-b border-gray-100 px-5 py-3.5">
         <h1 className="text-base font-bold text-gray-900">재난대피 시뮬레이터</h1>
         <p className="mt-0.5 text-xs text-gray-500">
@@ -236,6 +292,14 @@ export default function SetupPanel({
               {target?.name ?? `${session.lng.toFixed(4)}, ${session.lat.toFixed(4)}`}
             </span>
           </div>
+          {session.zones && (
+            <p className="-mt-2 font-mono text-[11px] text-gray-500">
+              {ZONE_FIELDS[session.disasterType]
+                .filter((f) => session.zones?.[f.key] != null)
+                .map((f) => `${f.label} ${session.zones![f.key]}km`)
+                .join(' · ')}
+            </p>
+          )}
 
           {/* 시나리오 선택 */}
           <section>
@@ -444,7 +508,7 @@ export default function SetupPanel({
             <StepLabel n={1} done={!!disasterType}>
               재난 유형
             </StepLabel>
-            <div className="grid grid-cols-5 gap-1.5">
+            <div className="grid grid-cols-3 gap-1.5">
               {DISASTER_TYPES.map((d) => {
                 const active = disasterType === d.key;
                 return (
@@ -527,6 +591,32 @@ export default function SetupPanel({
                 onCommit={(lat) => onManualCoord({ lng: target?.lng ?? 127.5, lat })}
               />
             </div>
+
+            {/* 범위 (km) — 복합은 추후 */}
+            {disasterType && (
+              <div className="mt-3">
+                <p className="mb-1 text-[11px] font-semibold text-gray-600">범위</p>
+                {zoneFields.length ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-2">
+                      {zoneFields.map((f) => (
+                        <ZoneInput
+                          key={f.key}
+                          label={f.label}
+                          desc={f.desc}
+                          value={zones[f.key]}
+                          disabled={busy}
+                          onChange={(v) => onZones({ ...zones, [f.key]: v })}
+                        />
+                      ))}
+                    </div>
+                    {zoneMsg && <p className="mt-1 text-[11px] text-red-500">{zoneMsg}</p>}
+                  </>
+                ) : (
+                  <p className="text-[11px] text-gray-400">복합 재난의 범위 입력은 추후 지원됩니다</p>
+                )}
+              </div>
+            )}
           </section>
 
           {/* 3. 파일 */}

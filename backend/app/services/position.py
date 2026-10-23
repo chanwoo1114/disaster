@@ -29,6 +29,8 @@ DISASTER_COLUMNS_MAP = {
     "chemistry": None,
     "storm": WALKING_COLUMNS,
     "flood": WALKING_COLUMNS,
+    "surge": WALKING_COLUMNS,
+    "etc": WALKING_COLUMNS,
 }
 
 

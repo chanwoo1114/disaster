@@ -15,6 +15,9 @@ REQUIRED_FILES_MAP = {
     "chemistry": [["VehicleLocation", "Vehicle_Position"]],
     "flood": ["Person_Position"],
     "storm": ["Person_Position"],
+    "surge": ["Person_Position"],
+    # 기타: 차량·보행자 어느 쪽 결과든 하나만 있으면 된다
+    "etc": [["VehicleLocation", "Vehicle_Position", "Person_Position"]],
     "complex": ["VehicleLocation", "Person_Position"],
 }
 

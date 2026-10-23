@@ -1,6 +1,8 @@
 import { Fragment } from 'react';
 
 import { ADM_COLORS, ADM_EVAC_COLORS } from '../layers/admZones';
+import { CHEM_COLORS } from '../layers/chemZones';
+import { ZONE_RING_COLORS } from '../layers/zoneRings';
 import { ROAD_GROUPS, TRAFFIC_CLASSES, TRAFFIC_COLORS, rangeText } from '../layers/linkTraffic';
 
 interface Props {
@@ -15,6 +17,12 @@ interface Props {
   showEtc: boolean;
   /** 대피 경로 표시 상태 */
   showZonePath: boolean;
+  /** 화학 사업장 대피범위·안전지대 표시 상태 */
+  showChem: boolean;
+  /** EEZ/TAZ 범위 원 (원자력 외) */
+  showZoneRings: boolean;
+  /** 행정동 채움을 비운 상태(차량 이동 중) — 피해범위 포함 색 항목을 뺀다 */
+  admFillHidden: boolean;
 }
 
 export default function Legend({
@@ -25,8 +33,11 @@ export default function Legend({
   evacMetricLabel,
   showEtc,
   showZonePath,
+  showChem,
+  showZoneRings,
+  admFillHidden,
 }: Props) {
-  if (!showTraffic && !showShelters && !showAdm && !showZonePath) return null;
+  if (!showTraffic && !showShelters && !showAdm && !showZonePath && !showChem && !showZoneRings) return null;
 
   return (
     <div className="w-[248px] rounded-lg border border-gray-200 bg-white/95 px-3 py-2.5 text-xs shadow-lg backdrop-blur">
@@ -123,13 +134,15 @@ export default function Legend({
               />
               <span className="text-gray-700">행정동 경계</span>
             </li>
-            <li className="flex items-center gap-2">
-              <span
-                className="inline-block h-3 w-4 shrink-0 rounded-sm border border-black/70"
-                style={{ backgroundColor: ADM_COLORS.hit, opacity: 0.6 }}
-              />
-              <span className="text-gray-700">피해범위 포함 (결과 없음)</span>
-            </li>
+            {!admFillHidden && (
+              <li className="flex items-center gap-2">
+                <span
+                  className="inline-block h-3 w-4 shrink-0 rounded-sm border border-black/70"
+                  style={{ backgroundColor: ADM_COLORS.hit, opacity: 0.6 }}
+                />
+                <span className="text-gray-700">피해범위 포함 (결과 없음)</span>
+              </li>
+            )}
             {showEtc && (
               <li className="flex items-center gap-2">
                 <span
@@ -139,6 +152,50 @@ export default function Legend({
                 <span className="text-gray-700">특수시설 (학교 등, 대피율 색)</span>
               </li>
             )}
+          </ul>
+        </div>
+      )}
+
+      {showChem && (
+        <div className="mb-2 border-t border-gray-100 pt-2">
+          <p className="mb-1 text-[11px] text-gray-500">화학 사고 범위</p>
+          <ul className="space-y-1">
+            <li className="flex items-center gap-2">
+              <span
+                className="inline-block h-3 w-4 shrink-0 rounded-sm border"
+                style={{ borderColor: CHEM_COLORS.tox, backgroundColor: `${CHEM_COLORS.tox}4d` }}
+              />
+              <span className="text-gray-700">대피범위</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <span
+                className="inline-block h-3 w-4 shrink-0 rounded-sm border border-dashed"
+                style={{ borderColor: CHEM_COLORS.buf, backgroundColor: `${CHEM_COLORS.buf}1f` }}
+              />
+              <span className="text-gray-700">안전지대 경계</span>
+            </li>
+          </ul>
+        </div>
+      )}
+
+      {showZoneRings && (
+        <div className="mb-2 border-t border-gray-100 pt-2">
+          <p className="mb-1 text-[11px] text-gray-500">범위</p>
+          <ul className="space-y-1">
+            <li className="flex items-center gap-2">
+              <span
+                className="inline-block h-3 w-4 shrink-0 rounded-sm border-2"
+                style={{ borderColor: ZONE_RING_COLORS.eez, backgroundColor: `${ZONE_RING_COLORS.eez}1a` }}
+              />
+              <span className="text-gray-700">EEZ 대피구역</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <span
+                className="inline-block h-3 w-4 shrink-0 rounded-sm border border-dashed"
+                style={{ borderColor: ZONE_RING_COLORS.taz }}
+              />
+              <span className="text-gray-700">TAZ 분석 범위</span>
+            </li>
           </ul>
         </div>
       )}

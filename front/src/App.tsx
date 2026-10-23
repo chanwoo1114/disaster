@@ -6,6 +6,7 @@ import MapView from './map/MapView';
 import BasemapSwitcher from './map/panels/BasemapSwitcher';
 import Legend from './map/panels/Legend';
 import VehicleOriginPanel from './map/panels/VehicleOriginPanel';
+import VehicleTypePanel from './map/panels/VehicleTypePanel';
 import SelectionCard, { type SelectionCardData } from './map/panels/SelectionCard';
 import SetupPanel from './setup/SetupPanel';
 import Timeline, { formatClock } from './playback/Timeline';
@@ -29,8 +30,11 @@ import {
   findVehicleRow,
   listOriginOptions,
 } from './map/layers/vehicleLayer';
-import { ADM_RADIUS_KM, damagePolygonOf, removeEvacZones, updateEvacZones } from './map/layers/evacZones';
-import { ADM_FILL_LAYER, clearAdmEvacRates, removeAdmZones, setAdmEvacRates, setAdmMask, setAdmNeutral, setSelectedAdm, updateAdmZones } from './map/layers/admZones';
+import { admRadiusOf, damagePolygonOf, removeEvacZones, updateEvacZones } from './map/layers/evacZones';
+import { circlePolygon, removeZoneRings, updateZoneRings } from './map/layers/zoneRings';
+import { DEFAULT_ZONES, pickZones } from './data/zones';
+import { chemToxGeometry, chemZonesAt, removeChemZones, updateChemZones } from './map/layers/chemZones';
+import { ADM_FILL_LAYER, clearAdmEvacRates, removeAdmZones, setAdmEvacRates, setAdmFillHidden, setAdmMask, setAdmNeutral, setSelectedAdm, updateAdmZones } from './map/layers/admZones';
 import {
   ORIGIN_QUERY_LAYERS,
   addOriginZones,
@@ -76,11 +80,17 @@ import type {
   VehicleInfoMap,
   ZoneEvac,
   ZonePopulation,
+  ZoneRanges,
 } from './types';
+
+/** 차량을 출발지 색 대신 차종 아이콘으로 표출하는 재난 */
+const BY_TYPE_DISASTERS: ReadonlySet<DisasterType> = new Set(['chemistry', 'storm', 'flood', 'surge', 'etc']);
 
 export default function App() {
   const [disasterType, setDisasterType] = useState<DisasterType | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
+  /** 설정 단계에서 입력 중인 대상지 범위 (km) */
+  const [zoneInput, setZoneInput] = useState<ZoneRanges>({});
   const [pickMode, setPickMode] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [phase, setPhase] = useState<Phase>('setup');
@@ -103,6 +113,8 @@ export default function App() {
   // 색을 입힌 출발지. 인덱스 = ORIGIN_COLORS 슬롯이라 하나를 빼도 나머지 색이 밀리지 않는다
   const [originSlots, setOriginSlots] = useState<(string | null)[]>(() => ORIGIN_COLORS.map(() => null));
   const [hideOtherVehicles, setHideOtherVehicles] = useState(false);
+  // 화학 차종 표출: 회색으로 낮출 차종 코드 (기본 전부 컬러)
+  const [grayVehicleTypes, setGrayVehicleTypes] = useState<ReadonlySet<number>>(new Set());
   const [shelters, setShelters] = useState<ShelterCollection | null>(null);
   const [shelterStatus, setShelterStatus] = useState<ShelterStatus | null>(null);
   const [admZones, setAdmZones] = useState<AdmZones | null>(null);
@@ -495,7 +507,13 @@ export default function App() {
     setShelterRates(map, currentShelterRates);
   }, [currentShelterRates, shelters, mapReady, styleVersion]);
 
-  // ── 원자력 대피 권역: 원 4개(5/30/45/50km) 검은 선 + 풍향 반대 3섹터 피해범위 빨간 면 ──
+  // 세션 범위 — 범위 입력 이전 세션은 유형 기본값
+  const zones: ZoneRanges | null = useMemo(
+    () => (session ? session.zones ?? pickZones(session.disasterType, DEFAULT_ZONES[session.disasterType]) : null),
+    [session],
+  );
+
+  // ── 원자력 대피 권역: PAZ/UPZ/SEZ/TAZ 원 + 풍향 반대 3섹터 피해범위 빨간 면 ──
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -512,12 +530,50 @@ export default function App() {
       lat: target.lat,
       windDirection: meta.args?.windDirection ?? null,
       windSpeedCode: meta.args?.windSpeed ?? null,
+      ...zones,
     });
 
     return () => {
       if (map.getStyle()) removeEvacZones(map);
     };
-  }, [phase, session, scenario, target, showZonePath, mapReady, styleVersion]);
+  }, [phase, session, scenario, target, zones, showZonePath, mapReady, styleVersion]);
+
+  // ── 원자력 외: EEZ(대피구역)·TAZ(분석 범위) 원 ──
+  const showZoneRings =
+    phase === 'ready' && !showZonePath && !!target && zones?.eez != null && zones?.taz != null;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    if (!showZoneRings || !target || zones?.eez == null || zones?.taz == null) {
+      if (map.getStyle()) removeZoneRings(map);
+      return;
+    }
+    updateZoneRings(map, { lng: target.lng, lat: target.lat, eez: zones.eez, taz: zones.taz });
+    return () => {
+      if (map.getStyle()) removeZoneRings(map);
+    };
+  }, [showZoneRings, target, zones, mapReady, styleVersion]);
+
+  // ── 화학 사업장 피해범위: tox(대피범위) · buf(안전지대) ──
+  const chemZones = useMemo(
+    () =>
+      (session?.disasterType === 'chemistry' || session?.disasterType === 'complex') && target
+        ? chemZonesAt(target.lng, target.lat)
+        : null,
+    [session, target],
+  );
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    if (showZonePath || phase !== 'ready' || !chemZones) {
+      if (map.getStyle()) removeChemZones(map);
+      return;
+    }
+    updateChemZones(map, chemZones);
+    return () => {
+      if (map.getStyle()) removeChemZones(map);
+    };
+  }, [phase, chemZones, showZonePath, mapReady, styleVersion]);
 
   // ── 행정동 경계: 토글 없이 항상 맨 아래에 깔리는 필수 레이어 ──
   useEffect(() => {
@@ -532,11 +588,19 @@ export default function App() {
             lat: target.lat,
             windDirection: meta.args?.windDirection ?? null,
             windSpeedCode: meta.args?.windSpeed ?? null,
+            ...zones,
           })
-        : null;
+        : chemZones
+          ? chemToxGeometry(chemZones)
+          : zones?.eez != null
+            ? circlePolygon(target.lng, target.lat, zones.eez)
+            : null;
+    // 원자력은 UPZ 까지, 그 외는 TAZ 까지 행정동을 불러온다
+    const radius =
+      session.disasterType === 'nuclear' ? admRadiusOf(zones ?? {}) : Math.min(zones?.taz ?? 30, 50);
 
     const ctrl = new AbortController();
-    fetchAdmZones(session.sessionId, target.lng, target.lat, ADM_RADIUS_KM, damage, ctrl.signal)
+    fetchAdmZones(session.sessionId, target.lng, target.lat, radius, damage, ctrl.signal)
       .then(setAdmZones)
       .catch((e) => {
         if (e instanceof DOMException && e.name === 'AbortError') return;
@@ -544,7 +608,7 @@ export default function App() {
           });
 
     return () => ctrl.abort();
-  }, [admZones, session, scenario, target, phase]);
+  }, [admZones, session, scenario, target, phase, chemZones, zones]);
 
   // 행정동 레이어 (배경 교체 시 styleVersion으로 다시 얹는다)
   useEffect(() => {
@@ -559,6 +623,15 @@ export default function App() {
       if (map.getStyle()) removeAdmZones(map);
     };
   }, [admZones, mapReady, styleVersion]);
+
+  // 차량 이동 중엔 행정동 채움을 비워 차량이 묻히지 않게 한다.
+  // 대피율·경로 분석은 채움 색이 곧 정보이므로 그때는 그대로 둔다
+  const admFillHidden = showVehicles && !showZoneEvac && !showZonePath;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    setAdmFillHidden(map, admFillHidden);
+  }, [admFillHidden, admZones, mapReady, styleVersion]);
 
   // 선택된 링크 강조
   useEffect(() => {
@@ -790,7 +863,12 @@ export default function App() {
     painterRef.current?.apply(trafficIndex);
   }, [trafficIndex]);
 
-  const vehicleOrigins = useMemo(() => listOriginOptions(vehInfo), [vehInfo]);
+  // 화학·보행 재난은 출발지와 무관하게 차종(보행자 포함) 아이콘으로만 표출한다 (출발지 색 패널도 없음)
+  const vehiclesByType = !!session && BY_TYPE_DISASTERS.has(session.disasterType);
+  const vehicleOrigins = useMemo(
+    () => (vehiclesByType ? [] : listOriginOptions(vehInfo)),
+    [vehInfo, vehiclesByType],
+  );
   // 행별 색은 차량·고른 출발지가 바뀔 때만 계산한다 (프레임마다 재계산하면 무겁다)
   const originColors = useMemo(
     () =>
@@ -807,7 +885,7 @@ export default function App() {
 
     const layers = [];
     if (vehicles && showVehicles && currentVehicleFrame >= 0) {
-      const iconLayer = buildVehicleLayer(vehicles, currentVehicleFrame, originColors);
+      const iconLayer = buildVehicleLayer(vehicles, currentVehicleFrame, originColors, vehiclesByType, grayVehicleTypes);
       if (iconLayer) layers.push(iconLayer);
       if (selection?.kind === 'vehicle') {
         const row = findVehicleRow(vehicles, currentVehicleFrame, selection.vehId);
@@ -816,7 +894,7 @@ export default function App() {
       }
     }
     overlay.setProps({ layers });
-  }, [vehicles, showVehicles, currentVehicleFrame, mapReady, selection, originColors]);
+  }, [vehicles, showVehicles, currentVehicleFrame, mapReady, selection, originColors, vehiclesByType, grayVehicleTypes]);
 
   // 출발지 색 토글. 이미 색이 있으면 그 슬롯만 비우고, 없으면 빈 슬롯 앞에서부터 채운다
   const toggleOriginColor = useCallback((code: string) => {
@@ -840,6 +918,7 @@ export default function App() {
     if (t === disasterType) return;
     setDisasterType(t);
     setTarget(null);
+    setZoneInput({ ...DEFAULT_ZONES[t] });
     setPickMode(false);
     setError(null);
   };
@@ -905,7 +984,13 @@ export default function App() {
       if (controller.signal.aborted) return;
 
       setPhase('processing');
-      const info = await createSession({ uploadId, disasterType, lng: target.lng, lat: target.lat });
+      const info = await createSession({
+        uploadId,
+        disasterType,
+        lng: target.lng,
+        lat: target.lat,
+        zones: pickZones(disasterType, zoneInput),
+      });
       if (controller.signal.aborted) {
         void deleteSession(info.sessionId).catch(() => undefined);
         return;
@@ -965,6 +1050,7 @@ export default function App() {
       aux: vehInfo[String(selection.vehId)] ?? null,
       present: row >= 0,
       occupancy: row >= 0 ? vehicles.occupancy[row] : null,
+      vtype: vehiclesByType && row >= 0 ? vehicles.vtypes[row] : null,
     };
   } else if (selection?.kind === 'link' && traffic) {
     const props = linkPropsMap.get(selection.linkId);
@@ -1069,6 +1155,8 @@ export default function App() {
         pickMode={pickMode}
         onTogglePick={() => setPickMode((v) => !v)}
         onManualCoord={handleManualCoord}
+        zones={zoneInput}
+        onZones={setZoneInput}
         file={file}
         onFile={handleFile}
         phase={phase}
@@ -1122,7 +1210,7 @@ export default function App() {
         onDeleteSession={handleDeleteSession}
       />
 
-      <div className="pointer-events-none absolute bottom-32 right-4 top-4 flex flex-col items-end gap-2 overflow-y-auto [&>*]:pointer-events-auto [&>*]:shrink-0">
+      <div className="pointer-events-none absolute z-10 bottom-32 right-4 top-4 flex flex-col items-end gap-2 overflow-y-auto [&>*]:pointer-events-auto [&>*]:shrink-0">
         <BasemapSwitcher value={basemap} onChange={setBasemap} />
         {showZonePath && (
           <PathPanel
@@ -1147,6 +1235,9 @@ export default function App() {
             onToggleHideOthers={() => setHideOtherVehicles((v) => !v)}
           />
         )}
+        {showVehicles && vehiclesByType && vehicles && (
+          <VehicleTypePanel gray={grayVehicleTypes} onChange={setGrayVehicleTypes} />
+        )}
         {cardData && <SelectionCard data={cardData} onClose={() => setSelection(null)} />}
         <Legend
           showTraffic={!!traffic && showTraffic}
@@ -1156,6 +1247,9 @@ export default function App() {
           evacMetricLabel={zoneMetric === 'shelter' ? '구호소 도착률' : '구역 이탈률'}
           showEtc={!!etcGeo && showEtcFacilities}
           showZonePath={showZonePath}
+          showChem={!!chemZones && phase === 'ready' && !showZonePath}
+          showZoneRings={showZoneRings}
+          admFillHidden={admFillHidden}
         />
       </div>
 

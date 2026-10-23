@@ -37,6 +37,7 @@ async def create_session(
         request.disaster_type,
         request.lng,
         request.lat,
+        request.zones.model_dump(exclude_none=True) if request.zones else None,
         chunk_service,
         zip_service,
     )

@@ -19,6 +19,8 @@ const chemistry: Location[] = [
   { name: '한화솔루션(주) 티디아이', lng: 127.65703, lat: 34.807777 },
   { name: '롯데케미칼㈜ 대산공장', lng: 126.3702, lat: 36.997883 },
   { name: '현대오일뱅크', lng: 126.40084, lat: 37.0078 },
+  { name: '포스코 광양제철소', lng: 127.761818, lat: 34.905138 },
+  { name: '포스코 포항제철소', lng: 129.392137, lat: 36.008751 },
 ];
 
 const storm: Location[] = [
@@ -42,6 +44,9 @@ export const LOCATIONS: Record<DisasterType, Location[]> = {
   chemistry,
   storm,
   flood,
+  // 폭풍해일·기타는 정해진 대상지가 없어 지도 클릭·좌표 입력으로 지정한다
+  surge: [],
+  etc: [],
   // 복합 재난은 원전 + 화학 사업장을 모두 후보로
   complex: [...nuclear, ...chemistry],
 };

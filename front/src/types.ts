@@ -7,7 +7,7 @@ import type {
   Polygon,
 } from 'geojson';
 
-export type DisasterType = 'nuclear' | 'chemistry' | 'storm' | 'flood' | 'complex';
+export type DisasterType = 'nuclear' | 'chemistry' | 'storm' | 'flood' | 'surge' | 'etc' | 'complex';
 
 export interface LngLat {
   lng: number;
@@ -23,6 +23,10 @@ export interface Target extends LngLat {
   source: 'list' | 'map' | 'manual';
   name?: string;
 }
+
+/** 대상지 범위 (km). 원자력: PAZ·UPZ·SEZ·TAZ, 그 외: EEZ·TAZ, 복합: 아직 없음 */
+export type ZoneKey = 'paz' | 'upz' | 'sez' | 'eez' | 'taz';
+export type ZoneRanges = Partial<Record<ZoneKey, number>>;
 
 export interface LinkTrafficSummary {
   radiusKm: number;
@@ -142,6 +146,8 @@ export interface SessionInfo {
   disasterType: DisasterType;
   lng: number;
   lat: number;
+  /** 세션 생성 때 입력한 범위. 범위 입력 이전 세션·복합은 null */
+  zones: ZoneRanges | null;
   fileCount: number;
   /** 발견된 시나리오 목록 (S_1, S_2 … 자연 정렬) */
   scenarios: ScenarioMeta[];
@@ -168,6 +174,8 @@ export interface VehicleFrames {
   directions: Float32Array;
   ids: Uint32Array;
   occupancy: Uint16Array;
+  /** 차종 0=미상 1=승용 2=버스 3=소형화물 4=중형화물 5=대형화물 (v7 이전 데이터는 전부 0) */
+  vtypes: Uint8Array;
 }
 
 export interface LinkProps {
@@ -179,6 +187,8 @@ export interface LinkProps {
   max_spd: number;
   /** 소통정보가 있는 링크인지 (false면 회색 배경 도로망) */
   has_data: boolean;
+  /** 화학 차선 모드에서만: 1=차로 사이 경계(점선), 0=양 끝 경계(실선) */
+  lane_ty?: number;
 }
 
 /** 출발지·도착지 존 — 코드 체계가 섞여 있어 서버가 이름까지 붙여 내려준다 */

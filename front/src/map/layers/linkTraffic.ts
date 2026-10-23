@@ -1,13 +1,18 @@
-import type { DataDrivenPropertyValueSpecification, Map as MLMap } from 'maplibre-gl';
+import type { DataDrivenPropertyValueSpecification, ExpressionSpecification, Map as MLMap } from 'maplibre-gl';
 import type { LinkTraffic } from '../../types';
 
 export const LINK_SOURCE = 'links';
 const LINE_LAYER = 'links-line';
 const CASING_LAYER = 'links-casing';
 const SELECTED_LAYER = 'links-selected';
+/**
+ * 차선 모드(화학·보행 재난)에서 점선으로 그리는 레이어.
+ * lane_ty: 0=차로 바깥 경계(실선) 1=차로 사이(점선) 2=보행로 점선 3=보행로 실선
+ */
+const LANE_DASH_LAYER = 'links-lane-dash';
 
 /** 클릭 판정에 쓸 레이어 id */
-export const LINK_QUERY_LAYERS = [LINE_LAYER, CASING_LAYER];
+export const LINK_QUERY_LAYERS = [LINE_LAYER, LANE_DASH_LAYER, CASING_LAYER];
 
 /** 소통 색상 */
 export const TRAFFIC_COLORS = {
@@ -118,8 +123,29 @@ function widthExpression(): DataDrivenPropertyValueSpecification<number> {
   return expr as unknown as DataDrivenPropertyValueSpecification<number>;
 }
 
+/** 차선 경계선 두께 — 링크 중심선보다 훨씬 가늘게 */
+const LANE_WIDTH: ExpressionSpecification = ['interpolate', ['exponential', 1.5], ['zoom'], 12, 0.5, 15, 1.2, 18, 2.5];
+const PLAIN_WIDTH: ExpressionSpecification = ['interpolate', ['exponential', 1.5], ['zoom'], 8, 0.5, 12, 1, 15, 2, 18, 3];
+const NODATA_OPACITY: ExpressionSpecification = ['case', ['boolean', ['feature-state', 'nodata'], true], 0.75, 1];
+
+const SOLID_FILTER: ExpressionSpecification = ['in', ['get', 'lane_ty'], ['literal', [0, 3]]];
+const DASH_FILTER: ExpressionSpecification = ['in', ['get', 'lane_ty'], ['literal', [1, 2]]];
+/** 보행로 선(lane_ty 2·3) 색 — 소통 색과 무관하게 회색 */
+export const SIDEWALK_COLOR = '#94a3b8';
+
+/** 차선 모드 선 색: 보행로 선은 회색, 차선은 base(소통 색 또는 단색) */
+function laneColor(base: unknown): unknown {
+  return ['case', ['>=', ['get', 'lane_ty'], 2], SIDEWALK_COLOR, base];
+}
+
+/** 차선 경계선 데이터(lane_ty 속성)인지 — 화학은 백엔드가 링크마다 N+1개 경계선을 내려준다 */
+function isLaneData(geojson: LinkTraffic['geojson']): boolean {
+  return geojson.features.some((f) => f.properties?.lane_ty !== undefined);
+}
+
 export function addLinkLayers(map: MLMap, geojson: LinkTraffic['geojson'], dark: boolean): void {
   removeLinkLayers(map);
+  const lanes = isLaneData(geojson);
 
   map.addSource(LINK_SOURCE, {
     type: 'geojson',
@@ -127,6 +153,8 @@ export function addLinkLayers(map: MLMap, geojson: LinkTraffic['geojson'], dark:
     promoteId: 'link_id',
   });
 
+  // 차선 모드에서는 casing 이 차선 사이를 덮어 버리므로 투명하게 둔다
+  // (다른 레이어가 'links-casing' 아래에 끼워 넣기 때문에 레이어 자체는 남긴다)
   map.addLayer({
     id: CASING_LAYER,
     type: 'line',
@@ -135,7 +163,7 @@ export function addLinkLayers(map: MLMap, geojson: LinkTraffic['geojson'], dark:
     paint: {
       'line-color': dark ? '#0f172a' : '#ffffff',
       'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 8, 4, 10, 6, 12, 8, 15, 13, 18, 22],
-      'line-opacity': 0.8,
+      'line-opacity': lanes ? 0 : 0.8,
     },
   });
 
@@ -143,16 +171,34 @@ export function addLinkLayers(map: MLMap, geojson: LinkTraffic['geojson'], dark:
     id: LINE_LAYER,
     type: 'line',
     source: LINK_SOURCE,
+    // 차선 모드: 실선(lane_ty 0·3)만. 점선(1·2)은 아래 점선 레이어가 그린다
+    ...(lanes ? { filter: SOLID_FILTER } : {}),
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: {
       // @ts-expect-error 표현식 배열을 동적으로 조립
-      'line-color': colorExpression(),
+      'line-color': lanes ? laneColor(colorExpression()) : colorExpression(),
       // 소통정보 없는 회색 배경 도로망은 60% 두께로 가늘게.
       // 주의: ['zoom']은 최상위 interpolate에만 허용되므로 상태별 배율은 각 스톱 값에 넣는다
-      'line-width': widthExpression(),
-      'line-opacity': ['case', ['boolean', ['feature-state', 'nodata'], true], 0.75, 1],
+      'line-width': lanes ? LANE_WIDTH : widthExpression(),
+      'line-opacity': NODATA_OPACITY,
     },
   });
+
+  if (lanes) {
+    map.addLayer({
+      id: LANE_DASH_LAYER,
+      type: 'line',
+      source: LINK_SOURCE,
+      filter: DASH_FILTER,
+      paint: {
+        // @ts-expect-error 표현식 배열을 동적으로 조립
+        'line-color': laneColor(colorExpression()),
+        'line-width': LANE_WIDTH,
+        'line-opacity': NODATA_OPACITY,
+        'line-dasharray': [4, 4],
+      },
+    });
+  }
 
   // 선택 강조 (평소엔 아무것도 매칭하지 않음)
   map.addLayer({
@@ -183,23 +229,19 @@ export function setLinkLayersVisible(map: MLMap, visible: boolean, plain = false
   for (const id of [CASING_LAYER, SELECTED_LAYER]) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', v);
   }
-  if (!map.getLayer(LINE_LAYER)) return;
-  map.setLayoutProperty(LINE_LAYER, 'visibility', visible || plain ? 'visible' : 'none');
-  map.setPaintProperty(LINE_LAYER, 'line-color', visible ? colorExpression() : '#000000');
-  map.setPaintProperty(
-    LINE_LAYER,
-    'line-width',
-    visible ? widthExpression() : ['interpolate', ['exponential', 1.5], ['zoom'], 8, 0.5, 12, 1, 15, 2, 18, 3],
-  );
-  map.setPaintProperty(
-    LINE_LAYER,
-    'line-opacity',
-    visible ? ['case', ['boolean', ['feature-state', 'nodata'], true], 0.75, 1] : 0.8,
-  );
+  const lanes = !!map.getLayer(LANE_DASH_LAYER);
+  for (const id of [LINE_LAYER, LANE_DASH_LAYER]) {
+    if (!map.getLayer(id)) continue;
+    map.setLayoutProperty(id, 'visibility', visible || plain ? 'visible' : 'none');
+    const base = visible ? colorExpression() : lanes ? '#374151' : '#000000';
+    map.setPaintProperty(id, 'line-color', lanes ? laneColor(base) : base);
+    map.setPaintProperty(id, 'line-width', lanes ? LANE_WIDTH : visible ? widthExpression() : PLAIN_WIDTH);
+    map.setPaintProperty(id, 'line-opacity', visible ? NODATA_OPACITY : 0.8);
+  }
 }
 
 export function removeLinkLayers(map: MLMap): void {
-  for (const id of [SELECTED_LAYER, LINE_LAYER, CASING_LAYER]) {
+  for (const id of [SELECTED_LAYER, LANE_DASH_LAYER, LINE_LAYER, CASING_LAYER]) {
     if (map.getLayer(id)) map.removeLayer(id);
   }
   if (map.getSource(LINK_SOURCE)) map.removeSource(LINK_SOURCE);

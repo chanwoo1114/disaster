@@ -1,5 +1,6 @@
 import { Bus, Landmark, Route, X } from 'lucide-react';
 import { TRAFFIC_COLORS, roadGroup, trafficClassOf } from '../layers/linkTraffic';
+import { vehicleTypeLabel } from '../layers/vehicleLayer';
 import { formatClock } from '../../playback/Timeline';
 import type { VehicleAuxInfo, ZonePopEntry, ZoneRef } from '../../types';
 
@@ -29,6 +30,8 @@ export interface VehicleCardData {
   occupancy: number | null;
   /** 출발지·도착지·승차인원 등 시각과 무관한 연계 정보 */
   aux: VehicleAuxInfo | null;
+  /** 차종 코드. 화학처럼 차종으로 표출할 때만 값이 있고, 그때는 출발지·도착지를 빼고 차종을 보여준다 */
+  vtype: number | null;
 }
 
 export interface LinkCardData {
@@ -171,9 +174,14 @@ function VehicleBody({ data }: { data: VehicleCardData }) {
   const occ = data.present ? data.occupancy : (data.aux?.occ ?? null);
   return (
     <div className="space-y-1">
+      {data.vtype !== null && <Row label="차종" value={vehicleTypeLabel(data.vtype)} />}
       <Row label="탑승 인원" value={occ !== null ? `${occ}명` : '—'} />
-      <ZoneRow label="출발지" zone={data.aux?.o} />
-      <ZoneRow label="도착지" zone={data.aux?.d} />
+      {data.vtype === null && (
+        <>
+          <ZoneRow label="출발지" zone={data.aux?.o} />
+          <ZoneRow label="도착지" zone={data.aux?.d} />
+        </>
+      )}
     </div>
   );
 }

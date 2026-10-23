@@ -37,7 +37,7 @@ def _find_scenarios(sdir: Path) -> list:
     """결과 파일이 들어 있는 폴더 = 시나리오. tt.zip의 Result/S_* 도, S_1.zip처럼
     시나리오 폴더 하나만 든 ZIP도 같은 규칙으로 잡힌다."""
     dirs = set()
-    for pattern in ("LinkTravelInformation_*.txt", "VehicleLocation_*.txt"):
+    for pattern in ("LinkTravelInformation_*.txt", "VehicleLocation_*.txt", "Person_Position_*.txt"):
         for p in sdir.rglob(pattern):
             dirs.add(p.parent)
 
@@ -83,6 +83,7 @@ class SessionService:
         disaster_type: str,
         lng: float,
         lat: float,
+        zones: Optional[dict],
         chunk_service: ChunkUploadService,
         zip_service: ZipFileService,
     ) -> dict:
@@ -125,6 +126,7 @@ class SessionService:
                 "disaster_type": disaster_type,
                 "lng": lng,
                 "lat": lat,
+                "zones": zones,
                 "file_count": len(extracted),
                 "scenarios": scenarios,
                 "created_at": now.strftime(_TIME_FMT),
@@ -170,7 +172,8 @@ class SessionService:
             traffic_summary = link_traffic.summary_from_meta(scen_dir)
         else:
             traffic_summary = link_traffic.build(
-                scen_dir, meta["disaster_type"], meta["lng"], meta["lat"]
+                scen_dir, meta["disaster_type"], meta["lng"], meta["lat"],
+                zones=meta.get("zones"),
             )
 
         if vehicle_positions.has_outputs(scen_dir):

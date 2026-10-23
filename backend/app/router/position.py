@@ -20,6 +20,8 @@ RESPONSE_MODEL_MAP = {
     "chemistry": ChemistryPositionApiResponse,
     "storm": WalkingPositionApiResponse,
     "flood": WalkingPositionApiResponse,
+    "surge": WalkingPositionApiResponse,
+    "etc": WalkingPositionApiResponse,
 }
 
 

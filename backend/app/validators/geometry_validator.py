@@ -52,8 +52,8 @@ def validate_nuclear_distances(data):
 
 def validate_disaster_distances(data):
     """일반 재난 대피 범위 거리 검증"""
-    max_disaster_distance = {"chemistry": 10, "flood": 2, "storm": 2, "complex": 10}
-    max_analysis_distance = {"chemistry": 15, "flood": 3, "storm": 3, "complex": 15}
+    max_disaster_distance = {"chemistry": 10, "flood": 2, "storm": 2, "surge": 2, "etc": 10, "complex": 10}
+    max_analysis_distance = {"chemistry": 15, "flood": 3, "storm": 3, "surge": 3, "etc": 15, "complex": 15}
 
     max_disaster = max_disaster_distance.get(data.disaster_type, 10)
     if data.disaster_distance > max_disaster:

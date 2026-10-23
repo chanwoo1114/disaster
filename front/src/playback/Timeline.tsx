@@ -49,7 +49,7 @@ export default function Timeline({
   }
 
   return (
-    <div className="absolute bottom-4 left-1/2 w-[min(960px,calc(100%-2rem))] -translate-x-1/2 rounded-xl border border-gray-200 bg-white/95 px-4 py-3 shadow-xl backdrop-blur">
+    <div className="absolute z-10 bottom-4 left-1/2 w-[min(960px,calc(100%-2rem))] -translate-x-1/2 rounded-xl border border-gray-200 bg-white/95 px-4 py-3 shadow-xl backdrop-blur">
       <div className="flex items-center gap-3">
         <button
           type="button"
