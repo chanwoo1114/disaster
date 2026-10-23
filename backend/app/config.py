@@ -1,6 +1,8 @@
 from pathlib import Path
 
 DATA_DIR = Path(__file__).parent / "data"
+# data.zip 원본 중 JSON 으로 줄여 저장소에 넣은 참조 데이터 (scripts/build_reference_json.py)
+REFERENCE_DIR = Path(__file__).parent / "reference"
 SESSIONS_DIR = DATA_DIR / "sessions"
 TEMP_DIR = DATA_DIR / "temp"
 UPLOADS_DIR = DATA_DIR / "uploads"

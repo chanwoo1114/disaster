@@ -9,14 +9,14 @@ LFS 실물을 받고, 그 중 `data.zip`을 백엔드 경로에 풀어야 합니
 
 ```bash
 git lfs install        # 계정당 1회
-git lfs pull           # file/ 의 ZIP 6개 내려받기 (942MB)
+git lfs pull           # file/ 의 ZIP 5개 내려받기 (942MB)
 
 # data.zip 을 백엔드가 읽는 경로에 푼다
 mkdir -p backend/app/data
 unzip -o file/data.zip -d backend/app/data/
 ```
 
-### `file/` 의 ZIP 6개 (Git LFS)
+### `file/` 의 ZIP 5개 (Git LFS)
 
 | 파일 | 크기 | 내용 | 없으면 |
 |------|------|------|--------|
@@ -25,13 +25,25 @@ unzip -o file/data.zip -d backend/app/data/
 | `micro.zip` | 98MB | 마이크로 시뮬레이션 결과 | 〃 |
 | `macro.zip` | 94MB | 매크로 시뮬레이션 결과 | 〃 |
 | `풍수해.zip` | 83MB | 풍수해 보행자 결과 (`Person_Position_*`, 시나리오 S_7) | 풍수해 업로드를 시험할 수 없음 |
-| `chem.zip` | 0.3MB | `화학.csv` — 화학 사업장 피해범위(area/fire/tox/buf) 원본 | `chemZones.json` 재생성 불가 (앱 실행에는 불필요) |
 
-`chem.zip`은 앱이 직접 읽지 않습니다. 화면에 쓰는 `front/src/data/chemZones.json`은
-이미 저장소에 있고, 원본을 바꿨을 때만 아래처럼 다시 만듭니다.
+### 저장소에 JSON으로 들어 있는 참조 데이터 (`backend/app/reference/`)
+
+`data.zip` 원본 중 JSON으로 줄여도 git에 들어가는 크기인 것은 따로 넣어 두었습니다.
+백엔드는 이 JSON을 먼저 읽고, 없으면 `data.zip` 원본을 읽습니다.
+
+| 파일 | 크기 | 원본 | 용도 |
+|------|------|------|------|
+| `node_names.json` | 6.5MB | `node.csv` | 노드 도착지 이름 |
+| `link_nodes.json` | 18MB | `link.csv`의 시작·끝 노드 | 양방향 링크 짝 찾기 (차선 간격 보정) |
+| `adm.geojson` | 26MB | `adm.csv` (10m 단순화) | 행정동 경계·이름. `adm.csv`/parquet가 없을 때만 사용 |
+
+도로 형상(`links.parquet`, `link.csv`의 geom)은 JSON으로 만들면 100MB를 넘어서
+여전히 `data.zip`이 필요합니다. 원본이 바뀌면 `python scripts/build_reference_json.py`로 다시 만드세요.
+
+화학 사업장 피해범위는 ZIP이 아니라 `front/src/data/chemZones.json`(68KB, 일반 git 파일)으로
+저장소에 들어 있습니다. 원본 `화학.csv`가 바뀌면 받은 파일로 다시 만드세요.
 
 ```bash
-unzip -o file/chem.zip -d file/
 cd backend && python scripts/build_chem_zones.py "../file/화학.csv"
 ```
 
@@ -43,12 +55,12 @@ cd backend && python scripts/build_chem_zones.py "../file/화학.csv"
 > **왜 ZIP으로 묶어 두나** — 원본 4개는 합계 941MB인데 압축하면 441MB로
 > 절반 이하가 됩니다(`links.parquet`은 이미 압축 포맷이라 거의 안 줄어듦).
 > GitHub 무료 LFS 한도가 저장소 1GB·대역폭 1GB/월이라, 풀어서 올리면
-> 한도를 넘겨 팀원 전체의 `git lfs pull`이 막힙니다. ZIP 6개 합계
+> 한도를 넘겨 팀원 전체의 `git lfs pull`이 막힙니다. ZIP 5개 합계
 > 942MB로 한도 안에 들어갑니다.
 >
 > **기존 ZIP을 고쳐 다시 올리면 새 객체로 통째로 쌓입니다.** 예컨대 `data.zip`에
-> 파일 하나를 더 넣으면 441MB가 추가돼 한도를 넘깁니다. 작은 데이터는 별도 ZIP으로
-> 두세요(`chem.zip`이 그 예).
+> 파일 하나를 더 넣으면 441MB가 추가돼 한도를 넘깁니다. 작은 데이터는 JSON 등
+> 일반 파일로 저장소에 두세요(`chemZones.json`이 그 예).
 
 ### 포인터인지 실물인지 판별
 

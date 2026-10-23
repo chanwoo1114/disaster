@@ -41,8 +41,8 @@
 
 ## 3. 화학 사업장 피해범위
 
-`화학.csv`(`file/chem.zip`)를 `backend/scripts/build_chem_zones.py`로 변환해
-`front/src/data/chemZones.json`을 만들어 둡니다.
+원본 `화학.csv`를 `backend/scripts/build_chem_zones.py`로 변환한 `front/src/data/chemZones.json`
+(68KB)을 저장소에 둡니다. 원본 CSV는 저장소에 없습니다.
 
 - 대상지에서 2km 안에 있는 사업장을 찾아, 그 사업장의 **tox(대피범위)**와 **buf(안전지대)**만 표출합니다.
 - tox는 빨간 면, buf는 초록 점선 경계로 그립니다.

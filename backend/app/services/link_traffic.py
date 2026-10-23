@@ -305,9 +305,19 @@ _link_nodes: Optional[pd.DataFrame] = None
 
 
 def _load_link_nodes() -> Optional[pd.DataFrame]:
-    """link.csv → link_id 인덱스의 (begin_node_id, end_node_id). links.parquet 에 노드가 없어 따로 읽는다"""
+    """link_id 인덱스의 (begin_node_id, end_node_id). links.parquet 에 노드가 없어 따로 읽는다.
+    저장소의 reference/link_nodes.json 을 먼저 쓰고, 없으면 data.zip 의 link.csv (461MB)."""
     global _link_nodes
     if _link_nodes is None:
+        ref = config.REFERENCE_DIR / "link_nodes.json"
+        if ref.exists():
+            with open(ref, encoding="utf-8") as f:
+                d = json.load(f)
+            _link_nodes = pd.DataFrame(
+                {"begin_node_id": d["begin"], "end_node_id": d["end"]},
+                index=pd.Index(d["link_id"], name="link_id"),
+            )
+            return _link_nodes
         try:
             _link_nodes = pd.read_csv(
                 config.DATA_DIR / "link.csv", usecols=["link_id", "begin_node_id", "end_node_id"]

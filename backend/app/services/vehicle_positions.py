@@ -29,7 +29,7 @@ from typing import Dict, Optional
 import numpy as np
 import pandas as pd
 
-from ..config import DATA_DIR
+from ..config import DATA_DIR, REFERENCE_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -213,9 +213,15 @@ _node_names: Optional[dict] = None
 
 
 def _load_node_names() -> dict:
-    """node.csv → {node_id: 노드명}. 20만 행이라 노드 도착지가 실제로 나올 때만 읽는다."""
+    """{node_id: 노드명}. 20만 행이라 노드 도착지가 실제로 나올 때만 읽는다.
+    저장소의 reference/node_names.json 을 먼저 쓰고, 없으면 data.zip 의 node.csv."""
     global _node_names
     if _node_names is None:
+        ref = REFERENCE_DIR / "node_names.json"
+        if ref.exists():
+            with open(ref, encoding="utf-8") as f:
+                _node_names = json.load(f)
+            return _node_names
         try:
             df = pd.read_csv(
                 DATA_DIR / "node.csv", usecols=["node_id", "node_nm"],
