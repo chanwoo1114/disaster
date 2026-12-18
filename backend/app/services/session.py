@@ -11,10 +11,12 @@ from .. import config
 from ..schemas.exceptions import AppException
 from ..validators import zip_file_validator
 from . import (
+    evac_rate,
     link_traffic,
     scenario_meta,
     shelter,
     shelter_status,
+    stats,
     vehicle_positions,
     zone_evac,
     zone_paths,
@@ -187,10 +189,14 @@ class SessionService:
         shelter_summary = shelter.build_or_load(self.session_dir(session_id), scen_dir)
         # 대피율 시계열은 시나리오 결과 폴더(ShelterStatus.txt)에서
         shelter_status.build_or_load(scen_dir)
+        # 권역(PAZ·UPZ…)별 대피율 시계열 — 대피율 그래프 패널
+        evac_rate.build_or_load(scen_dir)
         # 행정동(존)별 대피율 — 행정동 클릭 카드에서 사용
         zone_evac.build_or_load(scen_dir, self.session_dir(session_id))
         # 존별 인구·이동 요약 (세션 공통 InputData) — 존 클릭 카드에서 사용
         zone_population.build_or_load(self.session_dir(session_id))
+        # 통계 모달 집계 — 소통정보(links.geojson)·대피소·행정동 산출물 이후에 만든다
+        stats.build_or_load(scen_dir, self.session_dir(session_id))
 
         logger.info("시나리오 준비 %s/%s", session_id, name)
         return {
@@ -198,6 +204,32 @@ class SessionService:
             "vehicle_positions": vehicle_summary,
             "shelters": shelter_summary,
         }
+
+    def compare(self, session_id: str) -> list:
+        """시나리오 비교 탭 — 시나리오마다 권역별 대피율 + (준비된 경우) 통계 요약"""
+        out = []
+        for s in self.get(session_id).get("scenarios", []):
+            scen_dir = self.scenario_dir(session_id, s["name"])
+            evac_rate.build_or_load(scen_dir)
+            item = {"name": s["name"], "args": s.get("args"), "evacRate": None, "stats": None}
+            for key, fname in (("evacRate", evac_rate.RATE_FILE), ("stats", stats.STATS_FILE)):
+                path = scen_dir / fname
+                if path.exists():
+                    with open(path, encoding="utf-8") as f:
+                        item[key] = json.load(f)
+            if item["stats"] is None:
+                item["stats"] = stats.build(scen_dir, self.session_dir(session_id), save=False)
+            if item["stats"]:
+                st = item["stats"]
+                # 비교에 필요한 요약만 남긴다
+                item["stats"] = {
+                    "travel": st.get("travel") and {k: st["travel"][k] for k in ("count", "persons", "avgMin", "medianMin", "p90Min")},
+                    "bus": st.get("bus") and {k: st["bus"][k] for k in ("buses", "passengers")},
+                    "auto": st.get("auto") and {k: st["auto"][k] for k in ("vehicles", "persons")},
+                    "roads": st.get("roads") and {k: st["roads"][k] for k in ("peakTime", "peakCongested")},
+                }
+            out.append(item)
+        return out
 
     def zone_paths(self, session_id: str, zone: str, dz: Optional[int] = None) -> dict:
         """존(출발지)[→도착지]의 대피 경로 GeoJSON (온디맨드)"""

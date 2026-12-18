@@ -9,9 +9,19 @@ import VehicleOriginPanel from './map/panels/VehicleOriginPanel';
 import VehicleTypePanel from './map/panels/VehicleTypePanel';
 import SelectionCard, { type SelectionCardData } from './map/panels/SelectionCard';
 import SetupPanel from './setup/SetupPanel';
+import EvacRateChart from './stats/EvacRateChart';
+import CompareTab from './stats/CompareTab';
+import RoadChart from './stats/RoadChart';
+import ShelterChart from './stats/ShelterChart';
+import SummaryTab from './stats/SummaryTab';
+import { AutoChart, BusChart } from './stats/TransportChart';
+import TravelChart from './stats/TravelChart';
+import TurnChart from './stats/TurnChart';
+import ZoneChart from './stats/ZoneChart';
+import StatsModal, { StatsButton, type StatItem } from './stats/StatsModal';
 import Timeline, { formatClock } from './playback/Timeline';
 import { usePlayback } from './playback/usePlayback';
-import { createSession, deleteSession, fetchAdmZones, fetchDestZones, fetchLinkTraffic, fetchOriginZones, fetchPathDests, fetchShelters, fetchShelterStatus, fetchVehicleFrames, fetchVehicleInfo, fetchZoneEvac, fetchZonePath, fetchZonePopulation, listSessions, prepareScenario } from './api/client';
+import { createSession, deleteSession, fetchAdmZones, fetchEvacRate, fetchStats, fetchDestZones, fetchLinkTraffic, fetchOriginZones, fetchPathDests, fetchShelters, fetchShelterStatus, fetchVehicleFrames, fetchVehicleInfo, fetchZoneEvac, fetchZonePath, fetchZonePopulation, listSessions, prepareScenario } from './api/client';
 import { uploadZipInChunks } from './upload/chunkUpload';
 import {
   LINK_QUERY_LAYERS,
@@ -75,6 +85,8 @@ import type {
   ShelterCollection,
   ShelterRate,
   ShelterStatus,
+  EvacRate,
+  ScenarioStats,
   Target,
   VehicleFrames,
   VehicleInfoMap,
@@ -119,6 +131,8 @@ export default function App() {
   const [shelterStatus, setShelterStatus] = useState<ShelterStatus | null>(null);
   const [admZones, setAdmZones] = useState<AdmZones | null>(null);
   const [zoneEvac, setZoneEvac] = useState<ZoneEvac | null>(null);
+  const [evacRate, setEvacRate] = useState<EvacRate | null>(null);
+  const [stats, setStats] = useState<ScenarioStats | null>(null);
   const [zonePop, setZonePop] = useState<ZonePopulation | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
 
@@ -129,6 +143,7 @@ export default function App() {
   const [showZoneEvac, setShowZoneEvac] = useState(false);
   const [showEtcFacilities, setShowEtcFacilities] = useState(false);
   const [showZonePath, setShowZonePath] = useState(false); // 경로 분석 모드
+  const [showStats, setShowStats] = useState(false); // 통계 모달
   const [originZones, setOriginZones] = useState<import('geojson').FeatureCollection | null>(null);
   const [pathOrigin, setPathOrigin] = useState<string | null>(null);
   const [pathDests, setPathDests] = useState<import('./types').PathDest[] | null>(null);
@@ -340,11 +355,14 @@ export default function App() {
     setScenSummary(null);
     setAdmZones(null);
     setZoneEvac(null);
+    setEvacRate(null);
+    setStats(null);
     setZonePop(null);
     // useState 초기값과 반드시 같게 유지 — 소통정보만 켠다 (docs/FRONTEND_DISPLAY_RULES.md)
     setShowTraffic(true);
     setShowVehicles(false);
     setShowShelters(false);
+    setShowStats(false);
     setShowZoneEvac(false);
     setShowEtcFacilities(false);
     setShowZonePath(false);
@@ -405,6 +423,10 @@ export default function App() {
       tasks.push(fetchShelters(session.sessionId, scenario, controller.signal).then(setShelters));
       tasks.push(fetchShelterStatus(session.sessionId, scenario, controller.signal).then(setShelterStatus));
     }
+    // 권역별 대피율 그래프 — 없으면 null
+    tasks.push(fetchEvacRate(session.sessionId, scenario, controller.signal).then(setEvacRate));
+    // 통계 모달 집계 (도로·통행·버스·자차·교차로·이름)
+    tasks.push(fetchStats(session.sessionId, scenario, controller.signal).then(setStats));
     // 행정동 클릭 카드용 존별 대피율 — 없으면 null (관용적 fetch)
     tasks.push(fetchZoneEvac(session.sessionId, scenario, controller.signal).then(setZoneEvac));
     // 존별 인구·이동 요약 (세션 공통) — 한 번만 받으면 됨
@@ -989,7 +1011,7 @@ export default function App() {
         disasterType,
         lng: target.lng,
         lat: target.lat,
-        zones: pickZones(disasterType, zoneInput),
+        zones: target.source === 'list' ? null : pickZones(disasterType, zoneInput),
       });
       if (controller.signal.aborted) {
         void deleteSession(info.sessionId).catch(() => undefined);
@@ -1038,6 +1060,84 @@ export default function App() {
 
   // ── 선택 정보 카드 데이터 ─────────────────────────────────────────────
   const timeSec = playTimes?.[playback.index] ?? 0;
+
+  // ── 통계 모달 탭 — 그래프를 늘릴 때 여기에 추가 ──────────────────────
+  const seekTo = (sec: number) => {
+    if (!playTimes) return;
+    // 그 시각 이전 마지막 재생 시점으로 이동
+    let i = 0;
+    while (i + 1 < playTimes.length && playTimes[i + 1] <= sec) i++;
+    playback.seek(i);
+  };
+  const onSeek = playTimes ? seekTo : undefined;
+  const statItems: StatItem[] = [
+    {
+      key: 'summary',
+      title: '요약',
+      subtitle: '시뮬레이션 종료 시점 기준 핵심 지표',
+      content: (evacRate || shelterStatus || stats) && (
+        <SummaryTab evacRate={evacRate} shelterStatus={shelterStatus} zoneEvac={zoneEvac} stats={stats} />
+      ),
+    },
+    {
+      key: 'evac-rate',
+      title: '권역별 대피율',
+      subtitle: 'EvacuationRateByTime · 권역은 빠져나간 비율, 구호소는 도착 비율',
+      content: evacRate && <EvacRateChart data={evacRate} now={timeSec} onSeek={onSeek} />,
+    },
+    {
+      key: 'shelter',
+      title: '대피소 현황',
+      subtitle: 'ShelterStatus · 수용률 = 도착 / 수용 인원, 배정 대비 도착률 = 도착 / 배정 인원',
+      content: shelterStatus && (
+        <ShelterChart status={shelterStatus} shelters={shelters} names={stats?.names ?? null} now={timeSec} onSeek={onSeek} />
+      ),
+    },
+    {
+      key: 'zone',
+      title: '행정동별 대피',
+      subtitle: 'EvacuationRateByZone · 상주(Perm)·유동(Temp) 인구 이탈률, 구호소 도착률',
+      content: zoneEvac && <ZoneChart data={zoneEvac} names={stats?.names ?? null} now={timeSec} onSeek={onSeek} />,
+    },
+    {
+      key: 'roads',
+      title: '도로 혼잡',
+      subtitle: 'LinkTravelInformation · 5분 단위 속도, 교통량 가중',
+      content: stats?.roads && <RoadChart data={stats.roads} now={timeSec} onSeek={onSeek} />,
+    },
+    {
+      key: 'travel',
+      title: '차량 통행',
+      subtitle: 'VehicleTravelInfomation · 통행 1건 = 출발존 → 도착존 이동 1회',
+      content: stats?.travel && <TravelChart data={stats.travel} now={timeSec} onSeek={onSeek} />,
+    },
+    {
+      key: 'bus',
+      title: '버스 수송',
+      subtitle: 'BusOccupancy · 가구 단위 탑승 기록',
+      content: stats?.bus && <BusChart data={stats.bus} now={timeSec} onSeek={onSeek} />,
+    },
+    {
+      key: 'auto',
+      title: '자차 대피',
+      subtitle: 'PermanentHouseAuto · PermanentPersonAuto',
+      content: stats?.auto && <AutoChart data={stats.auto} bus={stats.bus} now={timeSec} onSeek={onSeek} />,
+    },
+    {
+      key: 'turns',
+      title: '교차로',
+      subtitle: 'TurnVolume · 시간대별 회전 교통량',
+      content: stats?.turns && <TurnChart data={stats.turns} now={timeSec} />,
+    },
+    {
+      key: 'compare',
+      title: '시나리오 비교',
+      subtitle: '세션의 모든 시나리오 · 권역별 대피율과 주요 지표',
+      content: session && session.scenarios.length > 1 && (
+        <CompareTab sessionId={session.sessionId} scenarios={session.scenarios} current={scenario} now={timeSec} onSeek={onSeek} />
+      ),
+    },
+  ];
   let cardData: SelectionCardData | null = null;
   if (selection?.kind === 'vehicle' && vehicles) {
     const row =
@@ -1211,6 +1311,7 @@ export default function App() {
       />
 
       <div className="pointer-events-none absolute z-10 bottom-32 right-4 top-4 flex flex-col items-end gap-2 overflow-y-auto [&>*]:pointer-events-auto [&>*]:shrink-0">
+        {phase === 'ready' && scenario && <StatsButton onClick={() => setShowStats(true)} />}
         <BasemapSwitcher value={basemap} onChange={setBasemap} />
         {showZonePath && (
           <PathPanel
@@ -1252,6 +1353,10 @@ export default function App() {
           admFillHidden={admFillHidden}
         />
       </div>
+
+      {showStats && phase === 'ready' && (
+        <StatsModal items={statItems} now={timeSec} onClose={() => setShowStats(false)} />
+      )}
 
       {pickMode && (
         <div className="pointer-events-none absolute bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-gray-900/85 px-4 py-2 text-sm text-white shadow-lg">

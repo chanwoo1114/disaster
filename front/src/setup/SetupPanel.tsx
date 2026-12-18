@@ -18,7 +18,7 @@ import type {
 } from '../types';
 
 /** 시나리오 버튼 부제: "발생 13시 · 풍향 동 · 풍속 1" */
-function scenarioDetail(s: ScenarioMeta): string {
+export function scenarioDetail(s: ScenarioMeta): string {
   if (!s.args) return '';
   const parts: string[] = [];
   if (s.args.hour != null) parts.push(`발생 ${s.args.hour}시`);
@@ -267,7 +267,9 @@ export default function SetupPanel({
   const busy = phase === 'uploading' || phase === 'processing';
   const locations = disasterType ? LOCATIONS[disasterType] : [];
   const zoneFields = disasterType ? ZONE_FIELDS[disasterType] : [];
-  const zoneMsg = disasterType ? zoneError(disasterType, zones) : null;
+  // 범위는 지도에서·좌표로 직접 지정한 대상지만 입력받는다 (목록 대상지는 유형 기본값)
+  const customTarget = !!target && target.source !== 'list';
+  const zoneMsg = disasterType && customTarget ? zoneError(disasterType, zones) : null;
   const canStart = !!disasterType && !!target && !zoneMsg && !!file && phase === 'setup';
 
   const selectValue = !target ? '' : target.source === 'list' && target.name ? target.name : '__custom__';
@@ -592,8 +594,8 @@ export default function SetupPanel({
               />
             </div>
 
-            {/* 범위 (km) — 복합은 추후 */}
-            {disasterType && (
+            {/* 범위 (km) — 직접 지정한 대상지만, 복합은 추후 */}
+            {disasterType && customTarget && (
               <div className="mt-3">
                 <p className="mb-1 text-[11px] font-semibold text-gray-600">범위</p>
                 {zoneFields.length ? (

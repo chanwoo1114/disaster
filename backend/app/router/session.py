@@ -15,7 +15,7 @@ from ..schemas.session import (
     SessionInfo,
     SessionListApiResponse,
 )
-from ..services import link_traffic, shelter, shelter_status, vehicle_positions, zone_evac, zone_population
+from ..services import evac_rate, link_traffic, stats, shelter, shelter_status, vehicle_positions, zone_evac, zone_population
 from ..services.chunk_upload import ChunkUploadService
 from ..services.session import SessionService
 from ..services.zip_file import ZipFileService
@@ -108,6 +108,8 @@ _SCENARIO_FILES = {
     "shelters.geojson": (shelter.GEOJSON_FILE, "application/geo+json"),
     "shelter-status.json": (shelter_status.STATUS_FILE, "application/json"),
     "zone-evac.json": (zone_evac.ZONE_FILE, "application/json"),
+    "evac-rate.json": (evac_rate.RATE_FILE, "application/json"),
+    "stats.json": (stats.STATS_FILE, "application/json"),
 }
 
 
@@ -145,6 +147,16 @@ async def get_zone_population(
     if not path.exists():
         raise AppException(404, "인구 요약이 없습니다. 시나리오 준비(prepare)를 먼저 호출하세요")
     return FileResponse(path, media_type="application/json", headers={"Cache-Control": "private, no-cache"})
+
+
+@router.get("/{session_id}/compare", summary="시나리오 비교 (권역별 대피율 + 통계 요약)")
+async def get_compare(
+    session_id: str = Path(..., description="세션 ID"),
+    sessions: SessionService = Depends(get_session_service),
+):
+    """준비(prepare)하지 않은 시나리오는 대피율만 채우고 stats 는 null"""
+    data = await asyncio.to_thread(sessions.compare, session_id)
+    return JSONResponse(content={"scenarios": data})
 
 
 @router.get("/{session_id}/path/origins", summary="선택 가능한 출발지 존 목록")

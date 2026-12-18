@@ -4,6 +4,9 @@ import { BACKEND_URL } from '../config';
 import type {
   AdmZones,
   DisasterType,
+  EvacRate,
+  ScenarioCompare,
+  ScenarioStats,
   LinkTraffic,
   LinkTrafficSummary,
   ScenarioMeta,
@@ -455,6 +458,48 @@ export async function fetchZoneEvac(
       { signal },
     );
     return (await res.json()) as ZoneEvac;
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e;
+    return null;
+  }
+}
+
+/** 통계 모달 집계. 없으면 null */
+export async function fetchStats(
+  sessionId: string,
+  scenario: string,
+  signal?: AbortSignal,
+): Promise<ScenarioStats | null> {
+  try {
+    const res = await rawFetch(
+      `/session/${sessionId}/scenario/${encodeURIComponent(scenario)}/file/stats.json`,
+      { signal },
+    );
+    return (await res.json()) as ScenarioStats;
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e;
+    return null;
+  }
+}
+
+/** 시나리오 비교 (세션의 모든 시나리오) */
+export async function fetchCompare(sessionId: string, signal?: AbortSignal): Promise<ScenarioCompare[]> {
+  const res = await rawFetch(`/session/${sessionId}/compare`, { signal });
+  return ((await res.json()) as { scenarios: ScenarioCompare[] }).scenarios;
+}
+
+/** 권역별 대피율 시계열. 없으면 null */
+export async function fetchEvacRate(
+  sessionId: string,
+  scenario: string,
+  signal?: AbortSignal,
+): Promise<EvacRate | null> {
+  try {
+    const res = await rawFetch(
+      `/session/${sessionId}/scenario/${encodeURIComponent(scenario)}/file/evac-rate.json`,
+      { signal },
+    );
+    return (await res.json()) as EvacRate;
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e;
     return null;

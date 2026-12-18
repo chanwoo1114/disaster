@@ -250,6 +250,106 @@ export interface EtcFacility {
   lat: number;
 }
 
+/** 권역별 대피율 시계열 (EvacuationRateByTime.txt) */
+export interface EvacRate {
+  /** 시점(초) */
+  times: number[];
+  /** 권역(PAZ·UPZW·UPZ…) 이탈률, Shelter 는 구호소 도착률 (%) */
+  series: Record<string, number[]>;
+}
+
+/** 10분 구간 합계 */
+export interface BinSeries {
+  /** 구간 시작(초) */
+  times: number[];
+  values: number[];
+}
+
+export interface Histogram {
+  /** 구간 경계 (counts 보다 하나 많다) */
+  edges: number[];
+  counts: number[];
+}
+
+/** 통계 모달 집계 (stats.json). 원본 파일이 없는 항목은 null */
+export interface ScenarioStats {
+  version: number;
+  travel: {
+    count: number;
+    persons: number;
+    avgMin: number;
+    medianMin: number;
+    p90Min: number;
+    hist: Histogram;
+    departures: BinSeries;
+    arrivals: BinSeries;
+    byType: { type: number; count: number; avgMin: number; persons: number }[];
+    topOD: { o: string; d: string; oName: string; dName: string; count: number; avgMin: number; persons: number }[];
+  } | null;
+  bus: {
+    buses: number;
+    boardings: number;
+    passengers: number;
+    residents: number;
+    avgPerBus: number;
+    byTime: BinSeries;
+    perBusHist: Histogram;
+  } | null;
+  auto: {
+    vehicles: number;
+    houseVehicles: number;
+    personVehicles: number;
+    persons: number;
+    avgOccupancy: number;
+    byTime: BinSeries;
+    /** occ 5 = 5명 이상 */
+    occupancy: { occ: number; count: number }[];
+  } | null;
+  roads: {
+    times: number[];
+    /** 교통량 가중 평균 속도 / 자유속도 (%) */
+    avgRatio: number[];
+    avgSpeed: number[];
+    /** 속도 < 자유속도 × congestedRatio 인 링크 수 */
+    congested: number[];
+    congestedRatio: number;
+    jamRatio: number;
+    peakTime: number;
+    peakCongested: number;
+    worst: {
+      link: number;
+      name: string;
+      rank: string;
+      /** 속도 < 자유속도 × jamRatio 였던 시간(분) */
+      jamMin: number;
+      minSpeed: number;
+      fspeed: number;
+      minTime: number;
+      vol: number;
+    }[];
+  } | null;
+  turns: {
+    intersections: number;
+    totalVol: number;
+    byHour: { hour: number; vol: number }[];
+    top: { node: number; name: string; vol: number; peakHour: number; peakVol: number; movements: number }[];
+  } | null;
+  /** 대피소·행정동·특수시설 코드 → 이름 */
+  names: Record<string, string> | null;
+}
+
+/** 시나리오 비교 한 줄 */
+export interface ScenarioCompare {
+  name: string;
+  evacRate: EvacRate | null;
+  stats: {
+    travel: { count: number; persons: number; avgMin: number; medianMin: number; p90Min: number } | null;
+    bus: { buses: number; passengers: number } | null;
+    auto: { vehicles: number; persons: number } | null;
+    roads: { peakTime: number; peakCongested: number } | null;
+  } | null;
+}
+
 export interface ZoneEvac {
   /** 시점(초) — 배열들의 축 */
   times: number[];

@@ -4,7 +4,7 @@ import { vehicleTypeLabel } from '../layers/vehicleLayer';
 import { formatClock } from '../../playback/Timeline';
 import type { VehicleAuxInfo, ZonePopEntry, ZoneRef } from '../../types';
 
-const RANK_LABELS: Record<string, string> = {
+export const RANK_LABELS: Record<string, string> = {
   '101': '고속도로',
   '102': '도시고속도로',
   '103': '일반국도',
